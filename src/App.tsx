@@ -1,8 +1,11 @@
+import { LegalUpdateGate } from './components/LegalUpdateGate';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { Home } from './pages/Home';
 import { Explore } from './pages/Explore';
+import { Plans } from './pages/Plans';
 import { Family } from './pages/Family';
+import { Kids } from './pages/Kids';
 import { FamilyRitual } from './components/FamilyRitual';
 import { Favorites } from './pages/Favorites';
 import { Profile } from './pages/Profile';
@@ -15,14 +18,15 @@ import { Contribute } from './pages/Contribute';
 import { Privacy } from './pages/Privacy';
 import { Terms } from './pages/Terms';
 import { ResetPassword } from './pages/ResetPassword';
+import { Autorizar } from './pages/Autorizar';
 import { useAuth } from './context/AuthContext';
 import { useState, useEffect } from 'react';
-import { pendingFamilyCode } from './services/FamilyService';
+import { pendingFamilyCode, type Band } from './services/FamilyService';
 import { AnalyticsService } from './services/AnalyticsService';
 
 const AdminLayout = lazy(() => import('./layouts/AdminLayout').then(m => ({ default: m.AdminLayout })));
 
-type Tab = 'home' | 'explore' | 'family' | 'favorites' | 'profile';
+type Tab = 'home' | 'explore' | 'plans' | 'family' | 'kids' | 'favorites' | 'profile';
 
 const LoadingScreen = () => (
   <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -62,10 +66,13 @@ function AppShell() {
   const [currentTab, setCurrentTab] = useState<Tab>(() => (pendingFamilyCode.get() ? 'family' : 'home'));
   // Tocar na aba já ativa remonta a tela dela (volta ao início, ex.: sai do devocional aberto na Biblioteca)
   const [tabResetKey, setTabResetKey] = useState(0);
-  // Ler em família abre por cima de qualquer aba (cartão da Home, aba Família).
-  const [ritual, setRitual] = useState<'daily' | 'plan' | null>(null);
+  // Ler juntos abre por cima de qualquer aba (cartão da Home, aba Família).
+  const [ritual, setRitual] = useState<{ source: 'daily' | 'plan'; audience?: 'adults' | 'kids'; solo?: boolean; intro?: boolean; kidIds?: string[]; adultIdx?: number[]; band?: Band; guestBand?: Band; devotionalId?: string } | null>(null);
   useEffect(() => {
-    const onRitual = (e: Event) => setRitual(((e as CustomEvent).detail as 'daily' | 'plan') ?? 'daily');
+    const onRitual = (e: Event) => {
+      const d = (e as CustomEvent).detail as 'daily' | 'plan' | { source?: 'daily' | 'plan'; audience?: 'adults' | 'kids'; solo?: boolean; intro?: boolean; kidIds?: string[]; adultIdx?: number[]; band?: Band; guestBand?: Band; devotionalId?: string } | undefined;
+      setRitual(typeof d === 'object' && d ? { source: d.source ?? 'daily', audience: d.audience, solo: d.solo, intro: d.intro, kidIds: d.kidIds, adultIdx: d.adultIdx, band: d.band, guestBand: d.guestBand, devotionalId: d.devotionalId } : { source: d ?? 'daily' });
+    };
     const onTab = (e: Event) => setCurrentTab(((e as CustomEvent).detail as Tab) ?? 'home');
     window.addEventListener('family:ritual', onRitual);
     window.addEventListener('app:tab', onTab);
@@ -79,7 +86,9 @@ function AppShell() {
     switch (currentTab) {
       case 'home':     return <Home onExplore={() => setCurrentTab('explore')} />;
       case 'explore':  return <Explore />;
+      case 'plans':    return <Plans />;
       case 'family':   return <Family />;
+      case 'kids':     return <Kids />;
       case 'favorites': return <Favorites />;
       case 'profile':  return <Profile />;
       default:         return <Home onExplore={() => setCurrentTab('explore')} />;
@@ -88,9 +97,9 @@ function AppShell() {
 
   return (
     <div className="app-container">
-      <main className="content-area" key={tabResetKey}>{renderContent()}</main>
+      <main className="content-area content-area--app" key={tabResetKey}>{renderContent()}</main>
       <BottomNav currentTab={currentTab} setTab={handleTabChange} />
-      {ritual && <FamilyRitual source={ritual} onClose={() => setRitual(null)} />}
+      {ritual && <FamilyRitual source={ritual.source} audience={ritual.audience} solo={ritual.solo} intro={ritual.intro} kidIds={ritual.kidIds} adultIdx={ritual.adultIdx} devotionalId={ritual.devotionalId} band={ritual.band} guestBand={ritual.guestBand} onClose={() => setRitual(null)} />}
     </div>
   );
 }
@@ -132,8 +141,10 @@ function AppRoutes() {
         <Route path="/login" element={<RequireGuest><Auth /></RequireGuest>} />
         <Route path="/signup" element={<Navigate to="/login" replace />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        {/* Conector do Claude (MCP editorial): o admin autoriza aqui; a própria tela cuida do login. */}
+        <Route path="/autorizar" element={<Autorizar />} />
 
-        <Route path="/app" element={<RequireAuth><AppShell /></RequireAuth>} />
+        <Route path="/app" element={<RequireAuth><LegalUpdateGate><AppShell /></LegalUpdateGate></RequireAuth>} />
 
         <Route
           path="/admin/*"

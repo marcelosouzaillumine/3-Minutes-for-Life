@@ -34,6 +34,7 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
     reflection: initialSource.reflection || '',
     practical_application: initialSource.practical_application || '',
     prayer: initialSource.prayer || '',
+    discussion_questions: initialSource.discussion_questions || '',
     content_tip: initialSource.content_tip || '',
     content_tip_image_url: initialSource.content_tip_image_url || '',
     content_tip_url: initialSource.content_tip_url || '',
@@ -73,6 +74,7 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
         reflection: form.reflection,
         practical_application: form.practical_application || null,
         prayer: form.prayer || null,
+        discussion_questions: form.discussion_questions || null,
         content_tip: form.content_tip || null,
         content_tip_image_url: form.content_tip_image_url || null,
         content_tip_url: form.content_tip_url || null,
@@ -121,6 +123,7 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
         reflection: form.reflection,
         practical_application: form.practical_application || null,
         prayer: form.prayer || null,
+        discussion_questions: form.discussion_questions || null,
         content_tip: form.content_tip || null,
         content_tip_image_url: form.content_tip_image_url || null,
         content_tip_url: form.content_tip_url || null,
@@ -152,6 +155,7 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
     reflection: form.reflection || devotional.reflection,
     practical_application: form.practical_application || devotional.practical_application,
     prayer: form.prayer || devotional.prayer,
+    discussion_questions: form.discussion_questions || devotional.discussion_questions,
     content_tip: form.content_tip || devotional.content_tip,
     content_tip_image_url: form.content_tip_image_url || devotional.content_tip_image_url,
     content_tip_url: form.content_tip_url || devotional.content_tip_url,
@@ -529,6 +533,22 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
             </div>
           )}
 
+          {/* 7b. Perguntas para conversar */}
+          <div>
+            <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: 'bold' }}>
+              Perguntas para conversar (adultos, uma por linha)
+            </label>
+            {devotional.discussion_questions && (
+              <p style={{ margin: '0 0 8px', fontSize: '0.8rem', color: '#888', whiteSpace: 'pre-line' }}>{devotional.discussion_questions}</p>
+            )}
+            <textarea
+              rows={5}
+              value={form.discussion_questions}
+              onChange={(e) => setForm(f => ({ ...f, discussion_questions: e.target.value }))}
+              style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #ddd', resize: 'vertical' }}
+            />
+          </div>
+
           {/* 8. Dica de conteúdo */}
           {(devotional.content_tip || devotional.content_tip_image_url) && (
             <div>
@@ -569,23 +589,11 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
           )}
 
           {/* 9. Apoio ao projeto */}
-          {(devotional.support_message || devotional.support_banner_url) && (
+          {devotional.support_message && (
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 'bold', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase' }}>
                 Apoio ao projeto
-                {devotional.support_link_url && (
-                  <span style={{ marginLeft: '8px', fontWeight: 'normal', color: '#0ea5e9', fontSize: '0.75rem', textTransform: 'none' }}>
-                    🔗 com link
-                  </span>
-                )}
               </label>
-              {devotional.support_banner_url && (
-                <img
-                  src={devotional.support_banner_url}
-                  alt=""
-                  style={{ width: '100%', maxWidth: '260px', aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'block', marginBottom: '8px' }}
-                />
-              )}
               {devotional.support_message && (
                 <div
                   style={{
@@ -823,67 +831,11 @@ export const ManualTranslationEditor: React.FC<ManualTranslationEditorProps> = (
               Apoio ao projeto (opcional)
             </label>
 
-            <div style={{ marginBottom: '10px' }}>
-              <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                🖼️ Banner opcional (imagem larga)
-              </label>
-
-              {form.support_banner_url ? (
-                <div>
-                  <img
-                    src={form.support_banner_url}
-                    alt="Prévia"
-                    style={{ width: '100%', maxWidth: '260px', aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: '8px', border: '1px solid #ddd', display: 'block', marginBottom: '8px' }}
-                  />
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button
-                      type="button"
-                      onClick={() => { setMediaPickerTarget('support_banner_url'); setMediaPickerOpen(true); }}
-                      style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid #ddd', background: '#fafafa', cursor: 'pointer' }}
-                    >
-                      Trocar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleContentImageRemove('support_banner_url')}
-                      style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid #ddd', background: '#fff', cursor: 'pointer' }}
-                    >
-                      Remover
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => { setMediaPickerTarget('support_banner_url'); setMediaPickerOpen(true); }}
-                  style={{ padding: '8px 14px', fontSize: '0.85rem', borderRadius: '6px', border: '1px solid #ddd', background: '#fafafa', cursor: 'pointer' }}
-                >
-                  🖼️ Selecionar da biblioteca
-                </button>
-              )}
-            </div>
-
             <RichTextEditor
               key={`manual-support_message-${language.iso_code}-${devotional.id}`}
               value={form.support_message}
               onChange={(html) => setForm(f => ({ ...f, support_message: html }))}
             />
-
-            <div style={{ marginTop: '10px' }}>
-              <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                🔗 Link do botão "Quero apoiar" (opcional)
-              </label>
-              <p style={{ margin: '0 0 8px', fontSize: '0.76rem', color: '#888' }}>
-                Se preenchido, um botão "Quero apoiar" aparece no final da seção, apontando para este link.
-              </p>
-              <input
-                type="url"
-                value={form.support_link_url}
-                onChange={(e) => setForm(f => ({ ...f, support_link_url: e.target.value }))}
-                placeholder="https://..."
-                style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #ddd', fontSize: '0.9rem' }}
-              />
-            </div>
           </div>
 
           {/* Bottom actions */}

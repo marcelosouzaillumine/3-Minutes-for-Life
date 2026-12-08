@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { type ShareFormat } from './ShareImageCard'
 import { createShareImage } from './createShareImage'
 import { AnalyticsService } from '../services/AnalyticsService'
+import { FamilyService } from '../services/FamilyService'
 
 interface Props {
   title?: string
@@ -87,6 +88,16 @@ export function ShareImageMenu({ title = '', principle = '', category = '', scri
   const [loading, setLoading] = useState<ShareFormat | null>(null)
   const [error, setError]     = useState<string | null>(null)
   const logoRef               = useRef<string>('')
+  const logoVerticalRef       = useRef<string>('')
+  const [hasKids, setHasKids] = useState(false)
+
+  // Só destaca "versão infantil" quando ela existe e está aprovada para este idioma.
+  useEffect(() => {
+    if (!devotionalId) { setHasKids(false); return }
+    let alive = true
+    FamilyService.getKids(devotionalId, i18n.language).then(v => { if (alive) setHasKids(v.length > 0) })
+    return () => { alive = false }
+  }, [devotionalId, i18n.language])
 
   // Rótulo em destaque no topo da imagem: "DEVOCIONAL DO DIA" só quando é
   // de fato o devocional de hoje; caso contrário, a categoria do devocional
@@ -100,7 +111,8 @@ export function ShareImageMenu({ title = '', principle = '', category = '', scri
   // Pre-fetch logo on mount into ref (não precisa de state / re-render)
   useEffect(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : ''
-    toDataUrl(`${origin}/branding/logo-on-dark.png`).then(v => { logoRef.current = v })
+    toDataUrl(`${origin}/branding/logo-on-light.png`).then(v => { logoRef.current = v })
+    toDataUrl(`${origin}/branding/logo-on-light-vertical.png`).then(v => { logoVerticalRef.current = v })
   }, [])
 
   const share = async (format: ShareFormat) => {
@@ -113,7 +125,9 @@ export function ShareImageMenu({ title = '', principle = '', category = '', scri
 
       // Garantir que logo está como data URL
       if (!logoRef.current.startsWith('data:'))
-        logoRef.current = await toDataUrl(`${origin}/branding/logo-on-dark.png`)
+        logoRef.current = await toDataUrl(`${origin}/branding/logo-on-light.png`)
+      if (!logoVerticalRef.current.startsWith('data:'))
+        logoVerticalRef.current = await toDataUrl(`${origin}/branding/logo-on-light-vertical.png`)
 
       // Gerar imagem via Canvas 2D (funciona em iOS Safari)
       const blob = await createShareImage(format, {
@@ -121,7 +135,9 @@ export function ShareImageMenu({ title = '', principle = '', category = '', scri
         principle,
         scripture,
         label: imageLabel,
+        kidsBadge: hasKids ? t('shareActions.kidsBadge', 'Disponível na versão infantil') : undefined,
         logoDataUrl: logoRef.current,
+        logoVerticalDataUrl: logoVerticalRef.current,
       })
 
       const filename = `devocional-${format}.png`

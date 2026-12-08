@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ReminderInvite } from './ReminderInvite';
-import { KidsReading } from './KidsReading';
 import { FamilyTodayCard } from './FamilyTodayCard';
+import { GroupWordCard } from './GroupWordCard';
+import { GroupCelebrationBanner } from './GroupNotices';
+import { ReadingClosing } from './ReadingClosing';
+import { FamilyService } from '../services/FamilyService';
 import { useNavigate } from 'react-router-dom';
 import type { Devotional } from '../types/Devotional';
 import { JourneyService } from '../services/JourneyService';
@@ -15,6 +18,8 @@ import { CtaEngine } from '../services/CtaEngine';
 import { DevotionalHeader } from './DevotionalHeader';
 import { useTenantBranding } from '../hooks/useTenantBranding';
 import { StreakLine, useJourney } from './JourneyStreak';
+import { SectionLabel } from './SectionLabel';
+import { HomeNext } from './HomeNext';
 
 interface PrincipleViewProps {
   devotional: Devotional;
@@ -27,10 +32,16 @@ interface PrincipleViewProps {
     text?: string;
     subtext?: string;
     note?: string;
+    /** Caminhos em grupo e com crianças, mostrados logo depois da oração para quem ainda não tem conta. */
+    paths?: { title: string; group: { title: string; text: string }; kids: { title: string; text: string } };
   };
   onExplore?: () => void;
   /** true apenas para o devocional do dia (Home) — define o rótulo da imagem de compartilhamento. */
   isDaily?: boolean;
+  /** Devocional aberto por quem está logado (Explorar, planos, salvos): começa pela capa com ler sozinho, em grupo ou com as crianças. */
+  cover?: boolean;
+  /** Faixa logo abaixo da logo, antes do conteúdo (ex.: convite na página pública). */
+  belowHeader?: ReactNode;
 }
 
 export function PrincipleView({
@@ -40,6 +51,8 @@ export function PrincipleView({
   customAction,
   onExplore,
   isDaily = false,
+  cover = false,
+  belowHeader,
 }: PrincipleViewProps) {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
@@ -49,6 +62,30 @@ export function PrincipleView({
   const authorRole = branding?.authorRole || t('home.authorRole', 'Pastor na Igreja Missão Mobilização');
 
   const [saved, setSaved] = useState(false);
+  // No Hoje, quem está logado vê primeiro a capa; "Ler agora" abre a leitura por rolagem.
+  const [reading, setReading] = useState(false);
+  const hasCover = (isDaily || cover) && !!user;
+  // Aberta pela folha do Grupo ("cada um no seu tempo"): o fim da leitura ganha o cartão do grupo.
+  const [groupRead, setGroupRead] = useState(false);
+  // Grupos da pessoa: o registro da leitura conta para todos eles, e o botão diz quais.
+  const [groupNames, setGroupNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isDaily || !user) return;
+    let alive = true;
+    FamilyService.list().then((g) => { if (alive) setGroupNames(g.families.map((f) => f.name)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [isDaily, user]);
+  useEffect(() => {
+    if (!isDaily) return;
+    const take = () => {
+      let v: string | null = null;
+      try { v = sessionStorage.getItem('hoje.read'); sessionStorage.removeItem('hoje.read'); } catch { /* sem armazenamento */ }
+      if (v) { setReading(true); if (v === 'group') setGroupRead(true); window.scrollTo({ top: 0 }); }
+    };
+    take();
+    window.addEventListener('hoje:read', take);
+    return () => window.removeEventListener('hoje:read', take);
+  }, [isDaily]);
   const [completed, setCompleted] = useState(false);
   const [showLoginToSave, setShowLoginToSave] = useState(false);
   const [reflectionContent, setReflectionContent] = useState('');
@@ -160,6 +197,7 @@ export function PrincipleView({
       setCompleted(true);
     } catch (err) {
       console.error(err);
+      throw err;
     }
   };
 
@@ -258,6 +296,8 @@ export function PrincipleView({
     </div>
   );
 
+  const categoryLabel = devotional.categories?.name ? t(`categories.${devotional.categories.name}`, devotional.categories.name) : t('categories.Devocional', 'Devocional');
+
   return (
     <article className="devotional">
 
@@ -265,6 +305,7 @@ export function PrincipleView({
 
       <DevotionalHeader
         showLogo={showLogo}
+        cover={hasCover && !reading ? { eyebrow: categoryLabel, title: devotional.title } : undefined}
         onBack={onBack}
         backText={t('home.back')}
       />
@@ -275,12 +316,31 @@ export function PrincipleView({
 
       <div className="devotional-content">
 
+        {belowHeader}
+
+        {isDaily && user && <GroupCelebrationBanner />}
+
+        {hasCover && !reading ? (
+          <section className="principle-introduction hoje-capa-wrap">
+            <StreakLine summary={journey} />
+            {devotional.principle_statement && <p className="hoje-capa__quote">{devotional.principle_statement}</p>}
+            {devotional.scripture_reference && <cite className="principle-scripture-reference hoje-capa__ref">{devotional.scripture_reference}</cite>}
+            <FamilyTodayCard devotionalId={devotional.id} daily={isDaily} completed={completed} onReadSolo={() => { setReading(true); window.scrollTo({ top: 0 }); }} />
+          </section>
+        ) : (<>
+
         {/* ======================================================
             INTRODUCTION
             Categoria → Título → Princípio → Citação → Reflexão
             ====================================================== */}
 
         <section className="principle-introduction">
+
+          {hasCover && (
+            <button type="button" className="hoje-capa__back" onClick={() => { setReading(false); window.scrollTo({ top: 0 }); }}>
+              ‹ {t('ritual.backToCover', 'Voltar à capa')}
+            </button>
+          )}
 
           <span className="principle-category label">
             {devotional.categories?.name
@@ -299,7 +359,6 @@ export function PrincipleView({
           </h1>
 
           {isDaily && <StreakLine summary={journey} />}
-          {isDaily && user && <FamilyTodayCard />}
 
           {devotional.principle_statement && (
             <p className="principle-statement">
@@ -359,12 +418,12 @@ export function PrincipleView({
         {devotional.audio_url && (
           <section className="principle-audio-section">
 
-            <span className="principle-section-label">
+            <SectionLabel icon="audio">
               {t(
                 'home.audio',
                 'Ouvir reflexão'
               )}
-            </span>
+            </SectionLabel>
 
             <audio
               className="principle-audio-player"
@@ -381,13 +440,14 @@ export function PrincipleView({
 
         <section className="principle-practice-section">
 
-          <span className="principle-section-label">
+          <SectionLabel icon="practice">
             {t(
               'home.practiceToday',
               'Prática de hoje'
             )}
-          </span>
+          </SectionLabel>
 
+          <div className="principle-practice-card">
           <div className="principle-practice-text">
             {devotional.practical_application ? (
               <HtmlRenderer
@@ -413,6 +473,7 @@ export function PrincipleView({
               <span>{t('home.practiced', 'Pratiquei hoje')}</span>
             </label>
           )}
+          </div>
 
         </section>
 
@@ -423,12 +484,12 @@ export function PrincipleView({
         {devotional.prayer && (
           <section className="principle-prayer-section">
 
-            <span className="principle-section-label">
+            <SectionLabel icon="prayer">
               {t(
                 'home.prayer',
                 'Oração'
               )}
-            </span>
+            </SectionLabel>
 
             <div className="principle-prayer-text">
               <HtmlRenderer
@@ -445,12 +506,12 @@ export function PrincipleView({
 
         <section className="my-reflection-section">
 
-          <h3>
+          <SectionLabel icon="write">
             {t(
               'home.myReflection',
               'Minha reflexão'
             )}
-          </h3>
+          </SectionLabel>
 
           <p className="my-reflection-prompt">
             {t(
@@ -539,12 +600,12 @@ export function PrincipleView({
         {(devotional.content_tip || devotional.content_tip_image_url) && (
           <section className="principle-tip-section">
 
-            <span className="principle-section-label">
+            <SectionLabel icon="tip">
               {t(
                 'home.contentTip',
                 'Uma dica para você'
               )}
-            </span>
+            </SectionLabel>
 
             <div
               className={
@@ -591,72 +652,63 @@ export function PrincipleView({
           </section>
         )}
 
+        {customAction?.variant === 'shared' && customAction.paths && (
+          <section className="shared-paths" aria-label={customAction.paths.title}>
+            <p className="shared-paths__title">{customAction.paths.title}</p>
+            <div className="shared-paths__item">
+              <span className="shared-paths__icon" aria-hidden="true">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.4" /><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5M15 15c3 0 5.5 1.6 5.5 4" /></svg>
+              </span>
+              <span><b>{customAction.paths.group.title}</b>{customAction.paths.group.text}</span>
+            </div>
+            <div className="shared-paths__item">
+              <span className="shared-paths__icon" aria-hidden="true">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M8.5 14c1 1.5 2.2 2.2 3.5 2.2s2.5-.7 3.5-2.2" /><circle cx="9" cy="10" r=".6" fill="currentColor" /><circle cx="15" cy="10" r=".6" fill="currentColor" /></svg>
+              </span>
+              <span><b>{customAction.paths.kids.title}</b>{customAction.paths.kids.text}</span>
+            </div>
+            <button type="button" onClick={customAction.onClick} className="shared-cta-button">{customAction.label}</button>
+            {customAction.note && <p className="shared-cta-note">{customAction.note}</p>}
+          </section>
+        )}
+
         {/* ======================================================
             SUPPORT MESSAGE (opcional — banner e/ou texto)
             ====================================================== */}
 
-        {(devotional.support_message || devotional.support_banner_url) && (
-          <section className="principle-support-section">
+        <section className="principle-support-section">
 
-            <span className="principle-section-label">
-              {t(
-                'home.supportMessage',
-                'Apoie o projeto'
-              )}
-            </span>
-
-            {devotional.support_banner_url && (
-              devotional.support_link_url ? (
-                <a
-                  href={devotional.support_link_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="principle-support-banner-link"
-                  aria-label={t('home.supportLinkLabel', 'Quero apoiar')}
-                >
-                  <img
-                    src={devotional.support_banner_url}
-                    alt=""
-                    className="principle-support-banner"
-                    onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
-                  />
-                </a>
-              ) : (
-                <img
-                  src={devotional.support_banner_url}
-                  alt=""
-                  className="principle-support-banner"
-                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
-                />
-              )
+          <SectionLabel icon="support">
+            {t(
+              'home.supportMessage',
+              'Apoie o projeto'
             )}
+          </SectionLabel>
 
-            {devotional.support_message && (
-              <div className="principle-support-text">
-                <HtmlRenderer
-                  html={devotional.support_message}
-                />
-              </div>
-            )}
-
-            {/* O botão só aparece quando NÃO há banner clicável: com os
-                dois, a mesma ação teria dois CTAs concorrendo. */}
-            {devotional.support_link_url && !devotional.support_banner_url && (
-              <a
-                href={devotional.support_link_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="principle-support-button"
-              >
+          <div className="principle-support-text">
+            {devotional.support_message ? (
+              <HtmlRenderer
+                html={devotional.support_message}
+              />
+            ) : (
+              <p>
                 {t(
-                  'home.supportLinkLabel',
-                  'Quero apoiar'
+                  'home.supportDefault',
+                  'Em poucos minutos, a Palavra de Deus pode encontrar espaço no dia de alguém. Sua contribuição ajuda o 3 Minutes for Life a levar devocionais a mais pessoas, em mais idiomas, e a reunir famílias em torno da Bíblia.'
                 )}
-              </a>
+              </p>
             )}
+          </div>
 
-          </section>
-        )}
+          {/* Sempre leva à página de apoio do projeto. */}
+          <a href="/apoiar" className="principle-support-link">
+            {t(
+              'home.supportLinkLabel',
+              'Quero apoiar'
+            )} →
+          </a>
+
+        </section>
 
         {/* ======================================================
             SHARED CTA
@@ -766,7 +818,7 @@ export function PrincipleView({
                 <button
                   type="button"
                   className={`action-btn action-complete ${completed ? 'active' : ''}`}
-                  onClick={markComplete}
+                  onClick={() => { markComplete().catch(() => {}); }}
                   aria-pressed={completed}
                 >
                   <svg
@@ -789,7 +841,14 @@ export function PrincipleView({
                   </svg>
 
                   <span className="action-label">
-                    {completed ? t('completed') : t('complete')}
+                    {completed ? t('ritual.registered2', 'Leitura registrada') : t('ritual.register', 'Registrar minha leitura')}
+                    {isDaily && groupNames.length > 0 && (
+                      <small className="action-sub">
+                        {groupNames.length === 1
+                          ? t('ritual.registerFor', { name: groupNames[0], defaultValue: 'Conta para você e para o grupo {{name}}' })
+                          : t('ritual.registerForMany', { count: groupNames.length, defaultValue: 'Conta para você e para {{count}} grupos' })}
+                      </small>
+                    )}
                   </span>
                 </button>
               )}
@@ -797,6 +856,10 @@ export function PrincipleView({
             </>
 
           )}
+
+          {isDaily && user && completed && <ReadingClosing summary={journey} />}
+
+          {isDaily && user && (groupRead || completed) && groupNames.length > 0 && <GroupWordCard completed={completed} onComplete={markComplete} />}
 
           <ShareImageMenu
             title={devotional.title ?? ''}
@@ -823,32 +886,11 @@ export function PrincipleView({
             EXPLORE MORE
             ====================================================== */}
 
-        <KidsReading devotionalId={devotional.id} scriptureReference={devotional.scripture_reference} />
-
         <ReminderInvite />
 
-        {onExplore && (
-          <div className="home-explore">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={onExplore}
-            >
-              {t('home.exploreMore', 'Explorar mais')}
-            </button>
-            <button
-              type="button"
-              className="home-explore__moment"
-              onClick={() => {
-                try { sessionStorage.setItem('explore:focus', '1'); } catch { /* segue sem o foco */ }
-                onExplore();
-              }}
-            >
-              {t('home.findMoment', 'Procurar um devocional para o seu momento')}
-            </button>
-          </div>
-        )}
+        {onExplore && <HomeNext onExplore={onExplore} />}
 
+        </>)}
       </div>
     </article>
   );

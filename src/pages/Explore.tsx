@@ -5,9 +5,8 @@ import { PrincipleView } from '../components/PrincipleView';
 import { JourneyService } from '../services/JourneyService';
 import { searchMoments, significantWords, topicsOf } from '../utils/momentSearch';
 import { AnalyticsService } from '../services/AnalyticsService';
-import { PlansSection } from '../components/PlansSection';
-import { PlanCategories } from '../components/PlanCategories';
 import { useTranslation } from 'react-i18next';
+import { KidsBadge } from '../components/KidsBadge';
 
 export function Explore() {
   const { t, i18n } = useTranslation(['library']);
@@ -49,14 +48,19 @@ export function Explore() {
     return () => { alive = false; };
   }, [library, i18n.language]);
 
-  // Vindo do link no fim do devocional: abre já com o cursor na busca.
+  // Vindo do fim da Home: abre com a frase já escrita (ou com o cursor na busca, se não houver frase).
   useEffect(() => {
     try {
+      const phrase = sessionStorage.getItem('explore:query');
+      if (phrase) {
+        sessionStorage.removeItem('explore:query');
+        setSearchQuery(phrase);
+      }
       if (sessionStorage.getItem('explore:focus') === '1') {
         sessionStorage.removeItem('explore:focus');
-        setTimeout(() => searchInput.current?.focus(), 150);
+        if (!phrase) setTimeout(() => searchInput.current?.focus(), 150);
       }
-    } catch { /* sem sessionStorage, só não foca */ }
+    } catch { /* sem sessionStorage, só não preenche */ }
   }, [loading]);
 
   // Estatística da busca: depois que a pessoa para de digitar, uma vez por frase. Vão só as palavras
@@ -121,7 +125,7 @@ export function Explore() {
   };
 
   if (selectedDevotional) {
-    return <PrincipleView devotional={selectedDevotional} onBack={() => setSelectedDevotional(null)} />;
+    return <PrincipleView cover devotional={selectedDevotional} onBack={() => setSelectedDevotional(null)} />;
   }
 
   if (loadingDevotional) {
@@ -150,6 +154,7 @@ export function Explore() {
               <p className="principle-list-preview">
                 {d.principle_statement || ''}
               </p>
+              <KidsBadge devotionalId={d.id} />
             </div>
           ))}
         </div>
@@ -196,6 +201,7 @@ export function Explore() {
               <div key={d.id} className="principle-list-item" onClick={() => handleSelectDevotional(d.id)}>
                 <h3 className="principle-list-title">{d.title}</h3>
                 <p className="principle-list-preview">{d.principle_statement || ''}</p>
+                <KidsBadge devotionalId={d.id} />
               </div>
             ))}
           </div>
@@ -204,7 +210,6 @@ export function Explore() {
         )
       ) : (
         <>
-        <PlanCategories onOpen={handleSelectDevotional} fallback={<PlansSection library={library} onOpen={handleSelectDevotional} />} />
         <ul className="category-list">
           {categories.map(category => {
             const count = devotionals.filter(d => d.categories?.name === category).length;

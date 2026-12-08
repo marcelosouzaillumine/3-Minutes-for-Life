@@ -65,14 +65,14 @@
     "monthlyBtn": "Support monthly",
     "yearlyBadge": "Best value",
     "yearlyTitle": "Yearly support",
-    "yearlyPriceMain": "$ 59.90",
+    "yearlyPriceMain": "$ 79.90",
     "yearlyPriceUnit": "/yr",
     "yearlyDesc": "The most economical way to continuously support the project.",
     "yearlyBtn": "Support yearly",
     "singleTitle": "One-time support",
-    "singlePriceMain": "R$ 79.90",
-    "singlePriceUnit": " one-time",
-    "singleDesc": "A single payment, no automatic renewal.",
+    "singlePriceMain": "Any amount",
+    "singlePriceUnit": "",
+    "singleDesc": "You choose the amount. A single payment, no automatic renewal (minimum R$ 5.00).",
     "singleBtn": "Support once"
   },
   "closing": {

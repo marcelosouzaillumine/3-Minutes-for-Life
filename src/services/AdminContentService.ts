@@ -8,6 +8,8 @@ const LANGUAGES = [
   { iso_code: 'pt-BR', name: 'Português (Brasil)', flag_emoji: '🇧🇷', is_source: true,  is_active: true, display_order: 1 },
   { iso_code: 'en',    name: 'English',             flag_emoji: '🇺🇸', is_source: false, is_active: true, display_order: 2 },
   { iso_code: 'es',    name: 'Spanish',             flag_emoji: '🇪🇸', is_source: false, is_active: true, display_order: 3 },
+  { iso_code: 'fr',    name: 'French',              flag_emoji: '🇫🇷', is_source: false, is_active: true, display_order: 4 },
+  { iso_code: 'it',    name: 'Italian',             flag_emoji: '🇮🇹', is_source: false, is_active: true, display_order: 5 },
 ]
 
 // ─── Field-name converters ────────────────────────────────────────────────────
@@ -27,6 +29,7 @@ function l1TransToSnake(t: any): any {
     reflection: t.reflection,
     practical_application: t.practicalApplication ?? null,
     prayer: t.prayer ?? null,
+    discussion_questions: t.discussionQuestions ?? null,
     content_tip: t.contentTip ?? null,
     content_tip_image_url: t.contentTipImageUrl ?? null,
     content_tip_url: t.contentTipUrl ?? null,
@@ -57,6 +60,7 @@ function l1DevToSnake(d: any): any {
     reflection: d.reflection,
     practical_application: d.practicalApplication ?? null,
     prayer: d.prayer ?? null,
+    discussion_questions: d.discussionQuestions ?? null,
     content_tip: d.contentTip ?? null,
     content_tip_image_url: d.contentTipImageUrl ?? null,
     content_tip_url: d.contentTipUrl ?? null,
@@ -80,7 +84,7 @@ function snakeDevToL1Camel(devotional: Partial<any>): Record<string, any> {
   const {
     translations, devotional_translations, categories,
     publication_date, principle_statement, scripture_reference, scripture_text,
-    practical_application, content_tip, content_tip_image_url, content_tip_url,
+    practical_application, discussion_questions, content_tip, content_tip_image_url, content_tip_url,
     support_message, support_banner_url, support_link_url, audio_url,
     category_id, theme_id, legacy_id, content_hash,
     created_at, updated_at, ...rest
@@ -92,6 +96,7 @@ function snakeDevToL1Camel(devotional: Partial<any>): Record<string, any> {
     ...(scripture_reference !== undefined && { scriptureReference: scripture_reference }),
     ...(scripture_text !== undefined      && { scriptureText: scripture_text }),
     ...(practical_application !== undefined && { practicalApplication: practical_application }),
+    ...(discussion_questions !== undefined && { discussionQuestions: discussion_questions }),
     ...(content_tip !== undefined          && { contentTip: content_tip }),
     ...(content_tip_image_url !== undefined && { contentTipImageUrl: content_tip_image_url }),
     ...(content_tip_url !== undefined      && { contentTipUrl: content_tip_url }),
@@ -152,6 +157,53 @@ async function l1Delete(path: string): Promise<void> {
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
+export type LangState = { manual: any; ai: any; state: string; isStale: boolean; isPossiblyStale: boolean }
+
+/** Estado de cada tradução do devocional (manual vence IA; detecta desatualizada). */
+export function buildLangMap(devotional: any): Record<string, LangState> {
+  const langMap: Record<string, LangState> = {}
+
+  for (const t of devotional.devotional_translations || []) {
+    const lang = t.language
+    if (!langMap[lang]) langMap[lang] = { manual: null, ai: null, state: 'none', isStale: false, isPossiblyStale: false }
+    if (t.translation_source === 'manual') langMap[lang].manual = t
+    else langMap[lang].ai = t
+  }
+
+  for (const lang of Object.keys(langMap)) {
+    const { manual, ai } = langMap[lang]
+    let active: any = null
+    if (manual?.status === 'published') { langMap[lang].state = 'manual_published'; active = manual }
+    else if (manual?.status === 'draft') { langMap[lang].state = 'draft'; active = manual }
+    else if (ai?.status === 'published') { langMap[lang].state = 'ai_published'; active = ai }
+    else { langMap[lang].state = 'draft'; active = ai }
+
+    // Desatualizada (confirmado): a tradução tem hash de origem gravado e
+    // ele não bate mais com o hash atual do devocional.
+    langMap[lang].isStale = !!(
+      active?.source_content_hash &&
+      devotional.content_hash &&
+      active.source_content_hash !== devotional.content_hash
+    )
+
+    // Desatualizada (possível, não confirmada): tradução antiga, de antes
+    // do hash de origem existir (source_content_hash nulo), então não dá
+    // pra comparar com precisão. Usa data como indício: se o devocional
+    // foi editado depois da última vez que a tradução foi salva, pode ter
+    // ficado pra trás — mas qualquer edição (até de campo não traduzível)
+    // bate esse sinal, então é heurística, não confirmação.
+    langMap[lang].isPossiblyStale = !!(
+      !langMap[lang].isStale &&
+      active &&
+      !active.source_content_hash &&
+      devotional.updated_at &&
+      active.updated_at &&
+      new Date(devotional.updated_at).getTime() > new Date(active.updated_at).getTime()
+    )
+  }
+  return langMap
+}
+
 export const AdminContentService = {
   async getLanguages(): Promise<any[]> {
     return LANGUAGES
@@ -176,6 +228,25 @@ export const AdminContentService = {
   async getDevotionals(): Promise<any[]> {
     const data = await l1Get('/devotionals?perPage=200')
     return (data?.devotionals ?? []).map(l1DevToSnake)
+  },
+
+  /** Enfileira e executa a tradução por IA (do português) nos idiomas pedidos. Devolve a mensagem de erro, se houver. */
+  async translateWithAi(devotionalId: string, targetLanguages: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!targetLanguages.length) return { ok: true }
+    try {
+      const queueRes = await illumineFetch(`/devotionals/${encodeURIComponent(devotionalId)}/translations/queue`, {
+        method: 'POST',
+        body: JSON.stringify({ languages: targetLanguages.map((l) => ({ targetLanguage: l, sourceLanguage: 'pt-BR' })) }),
+      })
+      if (!queueRes.ok) return { ok: false, error: `Não foi possível enfileirar a tradução (HTTP ${queueRes.status}).` }
+      const processRes = await illumineFetch('/devotionals/translations/process', { method: 'POST' })
+      const result = await processRes.json().catch(() => ({}))
+      if (!processRes.ok) return { ok: false, error: result?.error || `HTTP ${processRes.status}` }
+      const failed = (result?.results || []).find((r: any) => r.status !== 'completed')
+      return failed ? { ok: false, error: failed.error || 'Tradução falhou.' } : { ok: true }
+    } catch (e: any) {
+      return { ok: false, error: e?.message ?? 'Erro ao traduzir.' }
+    }
   },
 
   async getDevotional(id: string): Promise<any> {
@@ -232,50 +303,7 @@ export const AdminContentService = {
     const data = await l1Get('/devotionals?status=published&perPage=500')
     const devotionals = (data?.devotionals ?? []).map(l1DevToSnake)
 
-    return devotionals.map((devotional: any) => {
-      const langMap: Record<string, { manual: any; ai: any; state: string; isStale: boolean; isPossiblyStale: boolean }> = {}
-
-      for (const t of devotional.devotional_translations || []) {
-        const lang = t.language
-        if (!langMap[lang]) langMap[lang] = { manual: null, ai: null, state: 'none', isStale: false, isPossiblyStale: false }
-        if (t.translation_source === 'manual') langMap[lang].manual = t
-        else langMap[lang].ai = t
-      }
-
-      for (const lang of Object.keys(langMap)) {
-        const { manual, ai } = langMap[lang]
-        let active: any = null
-        if (manual?.status === 'published') { langMap[lang].state = 'manual_published'; active = manual }
-        else if (manual?.status === 'draft') { langMap[lang].state = 'draft'; active = manual }
-        else if (ai?.status === 'published') { langMap[lang].state = 'ai_published'; active = ai }
-        else { langMap[lang].state = 'draft'; active = ai }
-
-        // Desatualizada (confirmado): a tradução tem hash de origem gravado e
-        // ele não bate mais com o hash atual do devocional.
-        langMap[lang].isStale = !!(
-          active?.source_content_hash &&
-          devotional.content_hash &&
-          active.source_content_hash !== devotional.content_hash
-        )
-
-        // Desatualizada (possível, não confirmada): tradução antiga, de antes
-        // do hash de origem existir (source_content_hash nulo), então não dá
-        // pra comparar com precisão. Usa data como indício: se o devocional
-        // foi editado depois da última vez que a tradução foi salva, pode ter
-        // ficado pra trás — mas qualquer edição (até de campo não traduzível)
-        // bate esse sinal, então é heurística, não confirmação.
-        langMap[lang].isPossiblyStale = !!(
-          !langMap[lang].isStale &&
-          active &&
-          !active.source_content_hash &&
-          devotional.updated_at &&
-          active.updated_at &&
-          new Date(devotional.updated_at).getTime() > new Date(active.updated_at).getTime()
-        )
-      }
-
-      return { ...devotional, langMap }
-    })
+    return devotionals.map((devotional: any) => ({ ...devotional, langMap: buildLangMap(devotional) }))
   },
 
   async getDevotionalsForManualTranslation(targetLanguage: string): Promise<any[]> {
@@ -310,6 +338,7 @@ export const AdminContentService = {
     reflection: string
     practical_application?: string | null
     prayer?: string | null
+    discussion_questions?: string | null
     content_tip?: string | null
     content_tip_image_url?: string | null
     content_tip_url?: string | null
@@ -318,6 +347,8 @@ export const AdminContentService = {
     support_link_url?: string | null
     status: 'draft' | 'published'
     source_content_hash?: string | null
+    /** Linha a gravar; por padrão a manual. A pública serve qualquer linha publicada, então despublicar exige gravar também a da IA. */
+    translation_source?: 'manual' | 'ai'
   }): Promise<any> {
     if (params.status === 'published') {
       if (!params.title?.trim()) throw new Error('O título é obrigatório para publicar a tradução.')
@@ -327,7 +358,7 @@ export const AdminContentService = {
 
     const l1Body = {
       language: params.language,
-      translationSource: 'manual',
+      translationSource: params.translation_source ?? 'manual',
       title: params.title?.trim() || '',
       principleStatement: params.principle_statement?.trim() || undefined,
       scriptureReference: params.scripture_reference?.trim() || undefined,
@@ -335,6 +366,7 @@ export const AdminContentService = {
       reflection: params.reflection ? sanitizeHtml(params.reflection) : '',
       practicalApplication: params.practical_application ? sanitizeHtml(params.practical_application) : undefined,
       prayer: params.prayer ? sanitizeHtml(params.prayer) : undefined,
+      discussionQuestions: params.discussion_questions?.trim() || undefined,
       contentTip: params.content_tip ? sanitizeHtml(params.content_tip) : undefined,
       contentTipImageUrl: params.content_tip_image_url || undefined,
       contentTipUrl: params.content_tip_url || undefined,

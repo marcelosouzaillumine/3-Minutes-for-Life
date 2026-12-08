@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AdminContentService } from '../../services/AdminContentService';
+import { AdminContentService, buildLangMap } from '../../services/AdminContentService';
 import { AdminService, type DevotionalRanking, type DevotionalRankingItem } from '../../services/AdminService';
 import { RichTextEditor } from '../../components/admin/RichTextEditor';
 import { PrincipleView } from '../../components/PrincipleView';
 import { MediaLibraryPicker } from '../../components/admin/MediaLibraryPicker';
+import { DevotionalLanguages, type KidsSummaries } from '../../components/admin/DevotionalLanguages';
+import { FamilyAdmin, type Band, type KidsDraft } from '../../services/FamilyService';
+import { KidsBandEditor, KidsBandPreview, bandLabel } from '../../components/admin/KidsBandEditor';
+import { ManualTranslationEditor } from '../../components/admin/ManualTranslationEditor';
+import { publishAll, publishAllForDevotional, unpublishAllForDevotional, type PublishReport } from '../../services/PublishAllService';
+import { DevotionalStatusMatrix } from '../../components/admin/DevotionalStatusMatrix';
 import '../../styles/admin.css';
 
 export function AdminDevotionals() {
@@ -21,8 +27,14 @@ export function AdminDevotionals() {
   const [editForm, setEditForm] = useState<any>(null);
   const [languages, setLanguages] = useState<any[]>([]);
   const [currentLang, setCurrentLang] = useState<string>('pt-BR');
+  // Versão em edição dentro do idioma: o texto adulto ou uma das faixas infantis.
+  const [version, setVersion] = useState<'adult' | Band>('adult');
+  const [studioMsg, setStudioMsg] = useState('');
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [bandDraft, setBandDraft] = useState<KidsDraft | null>(null);
+  // Estado de cada faixa infantil, por idioma, do devocional aberto (alimenta o quadro de estado).
+  const [editKidsStates, setEditKidsStates] = useState<Awaited<ReturnType<typeof FamilyAdmin.kidsStates>>>({});
 
   // Content image state (Dica de conteúdo / Apoio ao projeto) — keyed by field name
   const [contentImageError] = useState<Record<string, string>>({});
@@ -41,6 +53,11 @@ export function AdminDevotionals() {
   const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
   const [deletingDevotionalId, setDeletingDevotionalId] = useState<string | null>(null);
 
+  // Idiomas na lista: faixas infantis por idioma e publicação em lote
+  const [kidsSummaries, setKidsSummaries] = useState<KidsSummaries>({});
+  const [publishing, setPublishing] = useState<string | null>(null);
+  const [publishReport, setPublishReport] = useState<PublishReport | null>(null);
+
   useEffect(() => {
     loadData();
   }, []);
@@ -58,6 +75,7 @@ export function AdminDevotionals() {
       setCategories(cats);
       setLanguages(langs);
       setRanking(rank);
+      loadKidsSummaries(langs);
     } catch (err: any) {
       setError('Erro ao carregar dados: ' + err.message);
     } finally {
@@ -65,7 +83,35 @@ export function AdminDevotionals() {
     }
   };
 
-  const handleEditClick = async (id: string) => {
+  const loadKidsSummaries = async (langs: any[]) => {
+    const all = await Promise.all(langs.map((l: any) => FamilyAdmin.kidsSummary(l.iso_code).catch(() => ({}))));
+    setKidsSummaries(Object.fromEntries(langs.map((l: any, i: number) => [l.iso_code, all[i]])));
+  };
+
+  const runPublish = async (key: string, targets: any[], question: string) => {
+    if (!window.confirm(question)) return;
+    setPublishing(key);
+    setPublishReport(null);
+    try {
+      const report = targets.length === 1 ? await publishAllForDevotional(targets[0], languages) : await publishAll(targets, languages);
+      setPublishReport(report);
+      await loadData();
+    } catch (err: any) {
+      alert('Erro ao publicar: ' + err.message);
+    } finally {
+      setPublishing(null);
+    }
+  };
+
+  const handlePublishDevotional = (e: React.MouseEvent, devo: any) => {
+    e.stopPropagation();
+    runPublish(devo.id, [devo], `Publicar em todos os idiomas os rascunhos de "${devo.title}" (texto adulto e faixas infantis)? O que estiver incompleto fica de fora.`);
+  };
+
+  const handlePublishEverything = () =>
+    runPublish('all', devotionals, 'Publicar os rascunhos de TODOS os devocionais em todos os idiomas (texto adulto e faixas infantis)? O que estiver incompleto fica de fora.');
+
+  const handleEditClick = async (id: string, lang?: string) => {
     try {
       setLoading(true);
       const fullDevotional = await AdminContentService.getDevotional(id);
@@ -96,7 +142,9 @@ export function AdminDevotionals() {
       setEditForm({ ...fullDevotional, translations: translationsMap });
       setEditingId(id);
       const sourceLang = languages.find(l => l.is_source)?.iso_code || 'pt-BR';
-      setCurrentLang(sourceLang);
+      setCurrentLang(lang ?? sourceLang);
+      setVersion('adult');
+      setStudioMsg('');
     } catch (err: any) {
       alert('Erro ao carregar devocional: ' + err.message);
     } finally {
@@ -118,6 +166,7 @@ export function AdminDevotionals() {
       reflection: '',
       practical_application: '',
       prayer: '',
+      discussion_questions: '',
       content_tip: '',
       content_tip_image_url: '',
       content_tip_url: '',
@@ -139,10 +188,78 @@ export function AdminDevotionals() {
 
   const handleCancelEdit = () => {
     setEditingId(null);
+    loadData();
     setEditForm(null);
     setShowPreview(false);
     const sourceLang = languages.find(l => l.is_source)?.iso_code || 'pt-BR';
     setCurrentLang(sourceLang);
+  };
+
+  /** Recarrega só as traduções e as faixas do devocional aberto, sem perder o que está sendo digitado no texto original. */
+  const refreshStudio = async () => {
+    if (!editingId || editingId === 'new') return;
+    const fresh = await AdminContentService.getDevotional(editingId);
+    setEditForm((prev: any) => ({ ...prev, devotional_translations: fresh.devotional_translations }));
+    loadKidsSummaries(languages);
+    FamilyAdmin.kidsStates(editingId).then(setEditKidsStates).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (editingId && editingId !== 'new') FamilyAdmin.kidsStates(editingId).then(setEditKidsStates).catch(() => {});
+    else setEditKidsStates({});
+  }, [editingId]);
+
+  const langName = (iso: string) => languages.find((l) => l.iso_code === iso)?.name ?? iso;
+
+  const handleTranslate = async (isoCodes: string[]) => {
+    if (!editingId || editingId === 'new' || isoCodes.length === 0) return;
+    setPublishing('translate');
+    setStudioMsg('Traduzindo com IA…');
+    const r = await AdminContentService.translateWithAi(editingId, isoCodes);
+    setStudioMsg(r.ok ? `Tradução em rascunho: ${isoCodes.map(langName).join(', ')}. Revise antes de publicar.` : `Tradução falhou: ${r.error}`);
+    await refreshStudio();
+    setPublishing(null);
+  };
+
+  const handlePublishFromEditor = async (only?: string) => {
+    if (!editingId || editingId === 'new' || !editForm) return;
+    const targets = only ? languages.filter((l) => l.iso_code === only) : languages;
+    if (!window.confirm(only ? `Publicar os rascunhos de ${langName(only)} deste devocional (texto adulto e faixas infantis)?` : 'Publicar os rascunhos de todos os idiomas deste devocional (texto adulto e faixas infantis)? O que estiver incompleto fica de fora.')) return;
+    setPublishing(only ?? 'editor');
+    try {
+      const fresh = await AdminContentService.getDevotional(editingId);
+      const report = await publishAllForDevotional(fresh, targets);
+      setPublishReport(report);
+      setStudioMsg(report.published === 0 && report.skipped.length === 0
+        ? 'Nada novo para publicar: tudo o que tem rascunho já está no ar.'
+        : `${report.published} item(ns) publicado(s)${report.skipped.length ? `; ${report.skipped.length} ficaram de fora (veja abaixo)` : ''}.`);
+      await refreshStudio();
+    } catch (err: any) {
+      setStudioMsg('Erro ao publicar: ' + err.message);
+    } finally {
+      setPublishing(null);
+    }
+  };
+
+  const handleUnpublishFromEditor = async (only?: string) => {
+    if (!editingId || editingId === 'new' || !editForm) return;
+    const targets = only ? languages.filter((l) => l.iso_code === only) : languages;
+    const scope = only ? langName(only) : 'TODOS os idiomas';
+    if (!window.confirm(`Despublicar ${scope} deste devocional? A tradução do texto adulto e as faixas infantis voltam para rascunho e saem do app. O texto adulto em português não muda.`)) return;
+    setPublishing(only ?? 'editor');
+    try {
+      const fresh = await AdminContentService.getDevotional(editingId);
+      const report = await unpublishAllForDevotional(fresh, targets);
+      setPublishReport(report);
+      setStudioMsg(report.published === 0 && report.skipped.length === 0
+        ? 'Nada para despublicar: não havia nada no ar nesse recorte.'
+        : `${report.published} item(ns) despublicado(s)${report.skipped.length ? `; ${report.skipped.length} não foram despublicados (veja abaixo)` : ''}.`);
+      await refreshStudio();
+    } catch (err: any) {
+      setStudioMsg('Erro ao despublicar: ' + err.message);
+    } finally {
+      setPublishing(null);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -154,6 +271,7 @@ export function AdminDevotionals() {
     if (!payload.category_id) payload.category_id = null;
     if (!payload.principle_statement) payload.principle_statement = null;
     if (!payload.prayer) payload.prayer = null;
+    if (!payload.discussion_questions?.trim()) payload.discussion_questions = null;
     if (!payload.content_tip) payload.content_tip = null;
     if (!payload.content_tip_image_url) payload.content_tip_image_url = null;
     if (!payload.content_tip_url) payload.content_tip_url = null;
@@ -350,8 +468,10 @@ export function AdminDevotionals() {
     );
   };
 
-  if (showPreview && editForm) {
-    return createPortal(
+  // Faixa infantil: a prévia abre por cima e o editor continua montado, para não perder o que foi digitado.
+  const bandMode = !!editingId && editingId !== 'new' && version !== 'adult';
+  const previewOverlay = showPreview && editForm ? (
+    createPortal(
       <div style={{ position: 'fixed', inset: 0, background: 'white', zIndex: 9999, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         <div style={{
           position: 'sticky',
@@ -382,21 +502,30 @@ export function AdminDevotionals() {
           </button>
         </div>
         <div style={{ flex: 1, display: 'flex', justifyContent: 'center' }}>
-          <div style={{ width: '100%', maxWidth: '480px' }}>
-            <PrincipleView
-              devotional={editForm as any}
-              onBack={() => setShowPreview(false)}
-            />
+          <div style={{ width: '100%', maxWidth: 'var(--content-max-width)', padding: '0 20px 40px', boxSizing: 'border-box' }}>
+            {bandMode ? (
+              <div style={{ paddingTop: '16px' }}>
+                <p style={{ fontSize: '0.85rem', color: 'var(--color-text-light)', margin: '0 0 12px' }}>Prévia da faixa {bandLabel(version)} · {langName(currentLang)}</p>
+                <KidsBandPreview devotional={editForm} draft={bandDraft ?? { title: '', scriptureFocus: '', whatItSays: '', thinkAbout: '', practice: '', prayer: '', adultGuide: '', status: 'draft' }} />
+              </div>
+            ) : (
+              <PrincipleView
+                devotional={editForm as any}
+                onBack={() => setShowPreview(false)}
+              />
+            )}
           </div>
         </div>
       </div>,
       document.body
-    );
-  }
+    )
+  ) : null;
+  if (previewOverlay && !bandMode) return previewOverlay;
 
   if (editingId) {
     return (
       <div style={{ padding: '20px', paddingBottom: '100px', width: '100%' }}>
+        {previewOverlay}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
           <button 
             onClick={handleCancelEdit}
@@ -417,6 +546,54 @@ export function AdminDevotionals() {
           {editingId === 'new' ? 'Novo Devocional' : 'Editar Devocional'}
         </h2>
 
+        {editingId !== 'new' && (() => {
+          const langMap = buildLangMap(editForm);
+          const missing = languages.filter((l) => !l.is_source && !langMap[l.iso_code]).map((l) => l.iso_code);
+          return (
+            <>
+              <DevotionalStatusMatrix
+                devotional={editForm}
+                languages={languages}
+                kidsStates={editKidsStates}
+                lang={currentLang}
+                version={version}
+                busy={publishing !== null}
+                missing={missing}
+                onPick={(iso, v) => { setCurrentLang(iso); setVersion(v); setStudioMsg(''); }}
+                onPublish={(iso) => handlePublishFromEditor(iso)}
+                onUnpublish={(iso) => handleUnpublishFromEditor(iso)}
+                onTranslate={handleTranslate}
+              />
+              {studioMsg && <p role="status" style={{ margin: '0 0 12px', fontSize: '0.85rem' }}>{studioMsg}</p>}
+              {publishReport && publishReport.skipped.length > 0 && (
+                <ul style={{ margin: '0 0 12px', paddingLeft: '18px', fontSize: '0.8rem', color: '#b45309' }}>{publishReport.skipped.map((m) => <li key={m}>{m}</li>)}</ul>
+              )}
+              <p style={{ margin: '0 0 8px', fontSize: '0.75rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: '#5A6472', fontWeight: 600 }}>
+                Editando: {langName(currentLang)} · {version === 'adult' ? 'texto adulto' : bandLabel(version)}
+              </p>
+            </>
+          );
+        })()}
+
+        {editingId !== 'new' && version !== 'adult' && (
+          <KidsBandEditor devotional={editForm} language={currentLang} languageName={langName(currentLang)} band={version} onChanged={refreshStudio} onDraft={setBandDraft} />
+        )}
+
+        {editingId !== 'new' && version === 'adult' && !languages.find((l) => l.iso_code === currentLang)?.is_source && (() => {
+          const lang = languages.find((l) => l.iso_code === currentLang)!;
+          const entry = buildLangMap(editForm)[currentLang];
+          return (
+            <ManualTranslationEditor
+              key={`${currentLang}-${entry?.manual?.updated_at ?? ''}-${entry?.ai?.updated_at ?? ''}`}
+              devotional={{ ...editForm, manualTranslation: entry?.manual ?? null, aiTranslation: entry?.ai ?? null }}
+              language={{ ...lang, native_name: lang.native_name ?? lang.name }}
+              onBack={() => { setCurrentLang(languages.find((l) => l.is_source)?.iso_code ?? 'pt-BR'); }}
+              onSaved={refreshStudio}
+            />
+          );
+        })()}
+
+        {(editingId === 'new' || (version === 'adult' && languages.find((l) => l.iso_code === currentLang)?.is_source)) && (
         <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           
           <div style={{ display: 'flex', gap: '12px', marginBottom: '16px', borderBottom: '1px solid #ddd', paddingBottom: '8px' }}>
@@ -588,6 +765,22 @@ export function AdminDevotionals() {
                   />
                 </div>
 
+                {isSource && (
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.9rem', fontWeight: 'bold' }}>Perguntas para conversar (adultos)</label>
+                    <p style={{ margin: '0 0 8px', fontSize: '0.8rem', color: '#888' }}>
+                      De 3 a 5 perguntas, uma por linha, para casal ou grupo conversarem no Ler juntos. Se ficar em branco, o app usa perguntas gerais. Depois, traduza para os outros idiomas.
+                    </p>
+                    <textarea
+                      rows={5}
+                      value={getValue('discussion_questions')}
+                      onChange={(e) => setValue('discussion_questions', e.target.value)}
+                      placeholder={'O que mais chamou a sua atenção?\nOnde isso toca a sua semana?'}
+                      style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #ddd', resize: 'vertical' }}
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.9rem', fontWeight: 'bold' }}>
                     Dica de conteúdo (opcional)
@@ -663,82 +856,6 @@ export function AdminDevotionals() {
                     />
                   </div>
                 </div>
-
-                <div>
-                  <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.9rem', fontWeight: 'bold' }}>
-                    Apoio ao projeto (opcional)
-                  </label>
-                  <p style={{ margin: '0 0 8px', fontSize: '0.8rem', color: '#888' }}>
-                    Aparece por último, após a Dica de conteúdo. Use para convidar o leitor a apoiar o projeto. Pode usar só banner, só texto, ou os dois juntos — deixe ambos em branco para não exibir.
-                  </p>
-
-                  <div style={{ marginBottom: '10px' }}>
-                    <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.85rem', fontWeight: 'bold' }}>
-                      🖼️ Banner opcional (imagem larga, no topo da seção)
-                    </label>
-
-                    {getValue('support_banner_url') ? (
-                      <div>
-                        <img
-                          src={getValue('support_banner_url')}
-                          alt="Prévia"
-                          style={{ width: '100%', maxWidth: '320px', aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: '8px', border: '1px solid #ddd', display: 'block', marginBottom: '8px' }}
-                        />
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button
-                            type="button"
-                            onClick={() => { setMediaPickerTarget('support_banner_url'); setMediaPickerOpen(true); }}
-                            style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid #ddd', background: '#fafafa', cursor: 'pointer' }}
-                          >
-                            Trocar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleContentImageRemove('support_banner_url')}
-                            style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid #ddd', background: '#fff', cursor: 'pointer' }}
-                          >
-                            Remover
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => { setMediaPickerTarget('support_banner_url'); setMediaPickerOpen(true); }}
-                        style={{ padding: '8px 14px', fontSize: '0.85rem', borderRadius: '6px', border: '1px solid #ddd', background: '#fafafa', cursor: 'pointer' }}
-                      >
-                        🖼️ Selecionar da biblioteca
-                      </button>
-                    )}
-                    {contentImageError['support_banner_url'] && (
-                      <p style={{ margin: '6px 0 0', fontSize: '0.78rem', color: '#dc2626' }}>
-                        {contentImageError['support_banner_url']}
-                      </p>
-                    )}
-                  </div>
-
-                  <RichTextEditor 
-                    key={`support_message-${currentLang}`}
-                    value={getValue('support_message')}
-                    onChange={(html) => setValue('support_message', html)}
-                  />
-
-                  <div style={{ marginTop: '10px' }}>
-                    <label style={{ display: 'block', marginBottom: '4px', fontSize: '0.85rem', fontWeight: 'bold' }}>
-                      🔗 Link do botão "Quero apoiar" (opcional)
-                    </label>
-                    <p style={{ margin: '0 0 8px', fontSize: '0.78rem', color: '#888' }}>
-                      Se preenchido, um botão "Quero apoiar" aparece no final da seção, apontando para este link.
-                    </p>
-                    <input
-                      type="url"
-                      value={getValue('support_link_url')}
-                      onChange={(e) => setValue('support_link_url', e.target.value)}
-                      placeholder="https://..."
-                      style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #ddd', fontSize: '0.9rem' }}
-                    />
-                  </div>
-                </div>
               </>
             );
           })()}
@@ -751,6 +868,7 @@ export function AdminDevotionals() {
             {saving ? 'Salvando...' : 'Salvar Devocional'}
           </button>
         </form>
+        )}
       {mediaPickerOpen && mediaPickerTarget && (
         <MediaLibraryPicker
           onSelect={(url) => {
@@ -881,9 +999,9 @@ export function AdminDevotionals() {
 
   return (
     <div style={{ padding: '20px', paddingBottom: '100px', width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
         <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold', margin: 0 }}>Conteúdo</h2>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <button 
             onClick={() => setShowCategoryManager(true)}
             style={{ 
@@ -896,6 +1014,14 @@ export function AdminDevotionals() {
             }}
           >
             Categorias
+          </button>
+          <button
+            type="button"
+            disabled={publishing !== null || devotionals.length === 0}
+            onClick={handlePublishEverything}
+            style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid #ddd', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', opacity: publishing ? 0.6 : 1 }}
+          >
+            {publishing === 'all' ? 'Publicando…' : 'Publicar tudo'}
           </button>
           <button 
             onClick={handleCreateNew}
@@ -926,11 +1052,19 @@ export function AdminDevotionals() {
               Métricas de leitura e ranking indisponíveis no momento.
             </div>
           )}
+          {publishReport && (
+            <div role="status" style={{ background: publishReport.skipped.length ? '#fffbeb' : '#ecfdf5', borderRadius: '8px', padding: '10px 14px', fontSize: '0.85rem' }}>
+              {publishReport.published} item(ns) publicado(s){publishReport.skipped.length > 0 && <>; {publishReport.skipped.length} ficaram de fora:</>}
+              {publishReport.skipped.length > 0 && <ul style={{ margin: '6px 0 0', paddingLeft: '18px' }}>{publishReport.skipped.map((m) => <li key={m}>{m}</li>)}</ul>}
+              <button type="button" onClick={() => setPublishReport(null)} style={{ marginLeft: '8px', background: 'none', border: 'none', textDecoration: 'underline', cursor: 'pointer' }}>Fechar</button>
+            </div>
+          )}
           {devotionals.map(devo => (
             <div 
               key={devo.id} 
               onClick={() => handleEditClick(devo.id)}
               style={{
+                minWidth: 0,
                 background: 'var(--color-surface)',
                 borderRadius: '12px',
                 padding: '16px',
@@ -938,12 +1072,20 @@ export function AdminDevotionals() {
                 cursor: 'pointer'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                <h3 style={{ fontSize: '1rem', fontWeight: 'bold', margin: 0, flex: 1, paddingRight: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                <h3 style={{ fontSize: '1rem', fontWeight: 'bold', margin: 0, flex: '1 1 14rem', minWidth: 0 }}>
                   {devo.title}
                 </h3>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                   {getStatusBadge(devo.status || 'published')}
+                  <button
+                    type="button"
+                    disabled={publishing !== null}
+                    onClick={(e) => handlePublishDevotional(e, devo)}
+                    style={{ background: 'var(--color-surface)', border: '1px solid #ddd', borderRadius: '6px', padding: '3px 8px', fontSize: '0.78rem', cursor: publishing ? 'not-allowed' : 'pointer', opacity: publishing ? 0.6 : 1 }}
+                  >
+                    {publishing === devo.id ? '…' : 'Publicar em todos os idiomas'}
+                  </button>
                   <button
                     type="button"
                     disabled={deletingDevotionalId === devo.id}
@@ -963,11 +1105,12 @@ export function AdminDevotionals() {
                   </button>
                 </div>
               </div>
-              <div style={{ fontSize: '0.85rem', color: 'var(--color-text-light)', display: 'flex', gap: '12px' }}>
+              <div style={{ fontSize: '0.85rem', color: 'var(--color-text-light)', display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
                 <span>📅 {devo.publication_date}</span>
                 {devo.categories?.name && <span>🏷️ {devo.categories.name}</span>}
               </div>
               {ranking && renderStats(rankingById.get(devo.id))}
+              <DevotionalLanguages devo={devo} languages={languages} kids={kidsSummaries} onOpen={(iso) => handleEditClick(devo.id, iso)} />
             </div>
           ))}
           {devotionals.length === 0 && (

@@ -1,9 +1,12 @@
 import { type ShareFormat, SHARE_DIMS } from './ShareImageCard'
 
-const GOLD  = '#c8994f'
-const NAVY  = '#1b2539'
-const CREAM = '#f0e8dc'
-const SERIF = '"Playfair Display", Georgia, serif'
+const GOLD      = '#c8994f'   // linhas e detalhes
+const GOLD_TEXT = '#74561f'   // texto dourado com contraste sobre o creme
+const NAVY      = '#1b2539'
+const SLATE     = '#5b4a2e'
+const PAPER     = '#faf6ef'
+const SERIF     = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif'
+const SANS      = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 
 interface DrawData {
   title: string
@@ -12,67 +15,43 @@ interface DrawData {
   /** Rótulo de destaque acima do título — "DEVOCIONAL DO DIA" ou a categoria,
    *  já traduzido e em caixa alta, calculado pelo chamador. */
   label: string
+  /** Destaque "Disponível na versão infantil", já traduzido; só vem quando o devocional tem versão para crianças. */
+  kidsBadge?: string
+  /** Logo horizontal sobre fundo claro (Story, Feed, Facebook). */
   logoDataUrl: string
+  /** Logo vertical sobre fundo claro — usado só no WhatsApp. */
+  logoVerticalDataUrl?: string
+}
+
+/**
+ * Áreas de segurança (px no tamanho real do arquivo). Tudo que for texto ou
+ * logo fica dentro delas:
+ *  - Story: o Instagram cobre ~250px no topo (perfil) e ~340px na base
+ *    (campo de resposta e legenda); a área segura tem folga extra além disso
+ *    (320 / 420) e 150px nas laterais, longe da coluna de botões da direita.
+ *  - Feed: a grade do perfil recorta as laterais (4:5 → 3:4), então 130px.
+ *  - WhatsApp: o preview do link recorta no centro; 5% nas laterais e 10% no
+ *    topo e na base (60 × 63), com folga.
+ */
+interface Safe { x: number; top: number; bottom: number }
+
+const SAFE: Record<ShareFormat, Safe> = {
+  story:    { x: 200, top: 320, bottom: 420 },
+  feed:     { x: 130, top: 120, bottom: 120 },
+  facebook: { x: 120, top: 100, bottom: 100 },
+  og:       { x: 80,  top: 70,  bottom: 70  },
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 function accentBar(ctx: CanvasRenderingContext2D, w: number) {
   const g = ctx.createLinearGradient(0, 0, w, 0)
-  g.addColorStop(0,    'transparent')
-  g.addColorStop(0.4,  GOLD)
-  g.addColorStop(0.7,  'rgba(200,153,79,0.4)')
-  g.addColorStop(1,    'transparent')
+  g.addColorStop(0,   'rgba(200,153,79,0)')
+  g.addColorStop(0.3, GOLD)
+  g.addColorStop(0.7, GOLD)
+  g.addColorStop(1,   'rgba(200,153,79,0)')
   ctx.fillStyle = g
-  ctx.fillRect(0, 0, w, 4)
-}
-
-function wrapText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number, y: number,
-  maxW: number, lineH: number,
-): number {
-  const words = text.split(' ')
-  let line = ''
-  let curY  = y
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word
-    if (ctx.measureText(test).width > maxW && line) {
-      ctx.fillText(line, x, curY)
-      line = word
-      curY += lineH
-    } else {
-      line = test
-    }
-  }
-  if (line) { ctx.fillText(line, x, curY); curY += lineH }
-  return curY
-}
-
-function countLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): number {
-  const words = text.split(' ')
-  let line = '', count = 1
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word
-    if (ctx.measureText(test).width > maxW && line) { count++; line = word }
-    else { line = test }
-  }
-  return count
-}
-
-// canvas has no letter-spacing — draw char by char for labelled strings
-function spacedText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number, y: number,
-  spacing: number,
-) {
-  let cx = x
-  for (const ch of text) {
-    ctx.fillText(ch, cx, y)
-    cx += ctx.measureText(ch).width + spacing
-  }
+  ctx.fillRect(0, 0, w, 6)
 }
 
 function loadImg(src: string): Promise<HTMLImageElement> {
@@ -84,146 +63,307 @@ function loadImg(src: string): Promise<HTMLImageElement> {
   })
 }
 
-function alpha(ctx: CanvasRenderingContext2D, a: number, fn: () => void) {
+/**
+ * As logos vêm com fundo branco e muita folga em volta. Recorta ao conteúdo
+ * para que o tamanho desenhado seja o tamanho visível, e não o do arquivo.
+ */
+async function loadLogo(src: string): Promise<HTMLCanvasElement> {
+  const img = await loadImg(src)
+  const c = document.createElement('canvas')
+  c.width = img.naturalWidth
+  c.height = img.naturalHeight
+  const g = c.getContext('2d')!
+  g.drawImage(img, 0, 0)
+  try {
+    const { data } = g.getImageData(0, 0, c.width, c.height)
+    let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4
+        if (data[i + 3] > 20 && (data[i] < 236 || data[i + 1] < 236 || data[i + 2] < 236)) {
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          if (y > y1) y1 = y
+        }
+      }
+    }
+    if (x1 <= x0 || y1 <= y0) return c
+    const pad = 2
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad)
+    x1 = Math.min(c.width - 1, x1 + pad); y1 = Math.min(c.height - 1, y1 + pad)
+    const out = document.createElement('canvas')
+    out.width = x1 - x0 + 1
+    out.height = y1 - y0 + 1
+    out.getContext('2d')!.drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height)
+    return out
+  } catch {
+    return c
+  }
+}
+
+/** "multiply" apaga o fundo branco da logo sobre o creme. */
+function drawLogo(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number) {
   ctx.save()
-  ctx.globalAlpha = a
-  fn()
+  ctx.globalCompositeOperation = 'multiply'
+  ctx.drawImage(img, x, y, w, h)
   ctx.restore()
 }
 
-// ─── format renderers ─────────────────────────────────────────────────────────
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word
+    if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = word }
+    else line = test
+  }
+  if (line) lines.push(line)
+  return lines
+}
 
-async function drawOg(ctx: CanvasRenderingContext2D, w: number, h: number, d: DrawData) {
-  const PAD_X      = 80
-  const IW         = w - PAD_X * 2
-  const AFTER_LOGO = Math.round(20  * 1.2)  // +20% → 24
-  const LABEL_SIZE = Math.round(13  * 1.15) // +15% → 15px
-  const LABEL_GAP  = 16
-  const TITLE_LINE = Math.round(58 * 1.06)
-  const PRINC_SIZE = Math.round(30  * 1.25) // +25% → 38px
-  const PRINC_LINE = Math.round(PRINC_SIZE * 1.4)
-  const SCRIP_SIZE = Math.round(17  * 1.2)
-  const SCRIP_GAP  = Math.round(16  * 1.1)  // +10% → 18
+// canvas não tem letter-spacing confiável: desenha letra a letra
+function spacedWidth(ctx: CanvasRenderingContext2D, text: string, spacing: number): number {
+  let w = 0
+  for (const ch of text) w += ctx.measureText(ch).width + spacing
+  return w - spacing
+}
 
-  const logo = await loadImg(d.logoDataUrl)
-  const LW   = Math.round(280 * 1.15 * 1.25)  // 322 → 403px (+25%)
-  const LH   = Math.round(LW * logo.naturalHeight / logo.naturalWidth)
-
-  // Measure total content height for vertical centering
-  ctx.font = `800 58px ${SERIF}`
-  const titleH = countLines(ctx, d.title, IW) * TITLE_LINE
-  ctx.font = `700 ${PRINC_SIZE}px ${SERIF}`
-  const princH = countLines(ctx, d.principle, IW) * PRINC_LINE
-  const scripH = d.scripture ? SCRIP_GAP + SCRIP_SIZE : 0
-  //           logo       gap   label                  title  gap  divider  gap   principle  scripture
-  const totalH = LH + AFTER_LOGO + (LABEL_SIZE + LABEL_GAP) + titleH + 18 + 2 + 18 + princH + scripH
-  let y = Math.round((h - totalH) / 2)
-
-  // Logo — centered horizontally
-  ctx.drawImage(logo, (w - LW) / 2, y, LW, LH)
-  y += LH + AFTER_LOGO
-
-  // Rótulo (DEVOCIONAL DO DIA ou categoria)
-  ctx.font = `700 ${LABEL_SIZE}px ${SERIF}`
-  ctx.fillStyle = GOLD
-  spacedText(ctx, d.label, PAD_X, y, 6)
-  y += LABEL_SIZE + LABEL_GAP
-
-  // Title
-  ctx.font = `800 58px ${SERIF}`
-  ctx.fillStyle = CREAM
-  y = wrapText(ctx, d.title, PAD_X, y, IW, TITLE_LINE)
-  y += 18
-
-  // Gold divider
-  ctx.fillStyle = GOLD
-  ctx.fillRect(PAD_X, y, 48, 2)
-  y += 2 + 18
-
-  // Principle (sem itálico)
-  ctx.font = `700 ${PRINC_SIZE}px ${SERIF}`
-  ctx.fillStyle = GOLD
-  y = wrapText(ctx, d.principle, PAD_X, y, IW, PRINC_LINE)
-
-  // Scripture
-  if (d.scripture) {
-    y += SCRIP_GAP
-    ctx.font = `400 ${SCRIP_SIZE}px ${SERIF}`
-    ctx.fillStyle = CREAM
-    spacedText(ctx, d.scripture!, PAD_X, y, 4)
+function spacedCentered(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, spacing: number) {
+  ctx.textAlign = 'left'
+  let x = cx - spacedWidth(ctx, text, spacing) / 2
+  for (const ch of text) {
+    ctx.fillText(ch, x, y)
+    x += ctx.measureText(ch).width + spacing
   }
 }
 
-async function drawInstagram(
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y,     x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x,     y + h, r)
+  ctx.arcTo(x,     y + h, x,     y,     r)
+  ctx.arcTo(x,     y,     x + w, y,     r)
+  ctx.closePath()
+}
+
+interface Block { h: number; draw: (y: number) => void }
+
+// ─── Instagram / Facebook (centralizado) ──────────────────────────────────────
+//
+// Hierarquia (do maior para o menor): frase do princípio (herói) › título ›
+// referência › chamada › rótulo e site. Logo ancorada no topo da área segura,
+// chamada ancorada na base, frase centralizada no espaço entre as duas.
+
+async function drawCentered(
   ctx: CanvasRenderingContext2D,
-  w: number, h: number,
+  format: ShareFormat,
   d: DrawData,
-  fontSize: { logo: number; title: number; principle: number; scripture: number; site: number },
-  pad: { x: number; top: number; bot: number; afterLogo: number; afterLabel?: number; bottomReserve?: number },
+  base: { logo: number; title: number; principle: number },
 ) {
-  const { x: PX, afterLogo: AL, afterLabel: ALGAP = 40, bottomReserve: BR = 0 } = pad
-  const IW         = w - PX * 2
-  const LABEL_SIZE = Math.round(22 * 1.1)                  // +10% → 24px
-  const TITLE_LINE = Math.round(fontSize.title * 1.06)
-  const PRINC_LINE = Math.round(fontSize.principle * 1.45)
-  const SCRIP_SIZE = Math.round(fontSize.scripture * 1.3)  // +30%
-  const SITE_SIZE  = Math.round(fontSize.site      * 1.15) // +15%
+  const { w, h } = SHARE_DIMS[format]
+  const safe = SAFE[format]
+  const cx   = w / 2
+  const IW   = w - safe.x * 2
+  const availH = h - safe.top - safe.bottom
 
-  const logo = await loadImg(d.logoDataUrl)
-  const LW = fontSize.logo
-  const LH = Math.round(LW * logo.naturalHeight / logo.naturalWidth)
+  const logo  = await loadLogo(d.logoDataUrl)
+  const ratio = logo.height / logo.width
 
-  // Measure total content height for vertical centering
-  ctx.font = `800 ${fontSize.title}px ${SERIF}`
-  const titleH = countLines(ctx, d.title, IW) * TITLE_LINE
-  ctx.font = `700 ${fontSize.principle}px ${SERIF}`
-  const princH = countLines(ctx, d.principle, IW) * PRINC_LINE
-  const scripH = d.scripture ? SCRIP_SIZE + 32 : 0
-  //          logo  gap  label                  title  gap  divider  gap   principle  gap  scripture  site
-  const totalH = LH + AL + (LABEL_SIZE + ALGAP) + titleH + 56 + 3 + 56 + princH + 48 + scripH + SITE_SIZE
-  let y = Math.round(((h - BR) - totalH) / 2)
+  const sum = (bs: Block[]) => bs.reduce((a, b) => a + b.h, 0)
 
-  // Logo
-  ctx.drawImage(logo, PX, y, LW, LH)
-  y += LH + AL
+  const build = (s: number) => {
+    const top: Block[] = []
+    const mid: Block[] = []
+    const foot: Block[] = []
+    const gap = (to: Block[], n: number) => to.push({ h: Math.round(n * s), draw: () => {} })
 
-  // Label
-  ctx.font      = `700 ${LABEL_SIZE}px ${SERIF}`
-  ctx.fillStyle = GOLD
-  spacedText(ctx, d.label, PX, y, 8)
-  y += LABEL_SIZE + ALGAP
+    // Topo: logo, rótulo, título, filete
+    const LW = Math.round(base.logo * s)
+    const LH = Math.round(LW * ratio)
+    top.push({ h: LH, draw: y => drawLogo(ctx, logo, cx - LW / 2, y, LW, LH) })
+    gap(top, 64)
 
-  // Title
-  ctx.font      = `800 ${fontSize.title}px ${SERIF}`
-  ctx.fillStyle = CREAM
-  y = wrapText(ctx, d.title, PX, y, IW, TITLE_LINE)
-  y += 56
+    // Meio: título (rótulo da frase), frase e referência
+    const titleSize = Math.round(base.title * s)
+    ctx.font = `600 ${titleSize}px ${SERIF}`
+    const titleLines = wrapLines(ctx, d.title, IW)
+    const titleLine = Math.round(titleSize * 1.25)
+    mid.push({
+      h: titleLines.length * titleLine,
+      draw: y => {
+        ctx.font = `600 ${titleSize}px ${SERIF}`
+        ctx.fillStyle = SLATE
+        ctx.textAlign = 'center'
+        titleLines.forEach((l, i) => ctx.fillText(l, cx, y + i * titleLine))
+      },
+    })
+    gap(mid, 44)
 
-  // Gold divider
-  ctx.fillStyle = GOLD
-  ctx.fillRect(PX, y, 80, 3)
-  y += 3 + 56
+    const princSize = Math.round(base.principle * s)
+    ctx.font = `600 ${princSize}px ${SERIF}`
+    const princLines = wrapLines(ctx, d.principle, IW)
+    const princLine = Math.round(princSize * 1.4)
+    mid.push({
+      h: princLines.length * princLine,
+      draw: y => {
+        ctx.font = `600 ${princSize}px ${SERIF}`
+        ctx.fillStyle = NAVY
+        ctx.textAlign = 'center'
+        princLines.forEach((l, i) => ctx.fillText(l, cx, y + i * princLine))
+      },
+    })
 
-  // Principle (sem itálico)
-  ctx.font      = `700 ${fontSize.principle}px ${SERIF}`
-  ctx.fillStyle = GOLD
-  y = wrapText(ctx, d.principle, PX, y, IW, PRINC_LINE)
-  y += 48
+    if (d.scripture) {
+      gap(mid, 56)
+      const sSize = Math.round(40 * s)
+      ctx.font = `600 ${sSize}px ${SERIF}`
+      mid.push({
+        h: sSize,
+        draw: y => {
+          ctx.font = `600 ${sSize}px ${SERIF}`
+          ctx.fillStyle = GOLD_TEXT
+          spacedCentered(ctx, d.scripture!, cx, y, 5)
+        },
+      })
+    }
 
-  // Scripture
-  if (d.scripture) {
-    ctx.font = `400 ${SCRIP_SIZE}px ${SERIF}`
-    ctx.fillStyle = CREAM
-    spacedText(ctx, d.scripture!, PX, y, 6)
-    y += SCRIP_SIZE + 32
+    // Base: destaque da versão infantil + chamada + site
+    if (d.kidsBadge) {
+      const kSize = Math.round(28 * s)
+      const kPadX = Math.round(36 * s)
+      const kPadY = Math.round(14 * s)
+      ctx.font = `600 ${kSize}px ${SANS}`
+      const kW = Math.min(IW, ctx.measureText(d.kidsBadge).width + kPadX * 2)
+      const kH = kSize + kPadY * 2
+      foot.push({
+        h: kH,
+        draw: y => {
+          ctx.strokeStyle = GOLD_TEXT
+          ctx.lineWidth = 2
+          roundRectPath(ctx, cx - kW / 2, y, kW, kH, kH / 2)
+          ctx.stroke()
+          ctx.font = `600 ${kSize}px ${SANS}`
+          ctx.fillStyle = GOLD_TEXT
+          ctx.textAlign = 'center'
+          ctx.fillText(d.kidsBadge!, cx, y + kPadY)
+        },
+      })
+      gap(foot, 32)
+    }
+    return { top, mid, foot, minGap: Math.round(90 * s) }
   }
 
-  // Website
-  ctx.font = `400 ${SITE_SIZE}px ${SERIF}`
-  alpha(ctx, 0.75, () => {
-    ctx.fillStyle = GOLD
-    spacedText(ctx, '3minutesforlife.com', PX, y, 4)
-  })
+  // Reduz a escala até caber, deixando respiro mínimo entre os três grupos
+  let s = 1
+  let L = build(s)
+  while (sum(L.top) + sum(L.mid) + sum(L.foot) + L.minGap * 2 > availH && s > 0.45) {
+    s = Math.round((s - 0.04) * 100) / 100
+    L = build(s)
+  }
+
+  const draw = (bs: Block[], y: number) => { for (const b of bs) { b.draw(y); y += b.h } }
+  const topH = sum(L.top), midH = sum(L.mid), footH = sum(L.foot)
+  const footY = safe.top + availH - footH
+  const midY  = safe.top + topH + Math.round((footY - (safe.top + topH) - midH) / 2)
+  draw(L.top, safe.top)
+  draw(L.mid, midY)
+  draw(L.foot, footY)
+}
+
+// ─── WhatsApp (1200 × 630) ────────────────────────────────────────────────────
+
+async function drawOg(ctx: CanvasRenderingContext2D, d: DrawData) {
+  const { w, h } = SHARE_DIMS.og
+  const safe  = SAFE.og
+  const IW    = w - safe.x * 2
+  const availH = h - safe.top - safe.bottom
+
+  const logo  = await loadLogo(d.logoVerticalDataUrl || d.logoDataUrl)
+  const LW    = 330
+  const LH    = Math.round(LW * logo.height / logo.width)
+  const GAP   = 46
+  const textMaxW = IW - LW - GAP * 2 - 2 - 40
+
+  // Título: até 2 linhas, reduzindo a fonte se preciso
+  let titleSize = 76
+  let titleLines: string[] = []
+  for (; titleSize >= 44; titleSize -= 2) {
+    ctx.font = `700 ${titleSize}px ${SERIF}`
+    titleLines = wrapLines(ctx, d.title, textMaxW)
+    if (titleLines.length <= 2) break
+  }
+  ctx.font = `700 ${titleSize}px ${SERIF}`
+  const titleLine = Math.round(titleSize * 1.12)
+
+  // Referência bíblica: sempre inteira numa linha
+  let scripSize = 36
+  if (d.scripture) {
+    for (; scripSize >= 18; scripSize -= 1) {
+      ctx.font = `600 ${scripSize}px ${SERIF}`
+      if (spacedWidth(ctx, d.scripture, 5) <= textMaxW) break
+    }
+  }
+
+  ctx.font = `700 ${titleSize}px ${SERIF}`
+  const titleW = Math.max(...titleLines.map(l => ctx.measureText(l).width))
+  ctx.font = `600 ${scripSize}px ${SERIF}`
+  const scripW = d.scripture ? spacedWidth(ctx, d.scripture, 5) : 0
+
+  const kidsSize = 22
+  const kidsPadX = 24
+  const kidsPadY = 10
+  ctx.font = `600 ${kidsSize}px ${SANS}`
+  const kidsTextW = d.kidsBadge ? ctx.measureText(d.kidsBadge).width : 0
+  const kidsW = d.kidsBadge ? Math.min(textMaxW, kidsTextW + kidsPadX * 2) : 0
+  const kidsH = kidsSize + kidsPadY * 2
+
+  const textW = Math.min(textMaxW, Math.max(titleW, scripW, kidsW))
+  const groupW = LW + GAP + 2 + GAP + textW
+  const x0 = Math.round((w - groupW) / 2)
+  const textCx = x0 + LW + GAP + 2 + GAP + textW / 2
+
+  const textH = titleLines.length * titleLine
+    + (d.scripture ? 34 + scripSize : 0)
+    + (d.kidsBadge ? 34 + kidsH : 0)
+  const colH = Math.min(Math.max(LH, textH), availH)
+  const top = safe.top + Math.round((availH - colH) / 2)
+
+  drawLogo(ctx, logo, x0, top + Math.round((colH - LH) / 2), LW, LH)
+
+  const sepH = Math.min(colH, Math.max(LH, textH))
+  ctx.fillStyle = 'rgba(184,134,58,0.45)'
+  ctx.fillRect(x0 + LW + GAP, top + Math.round((colH - sepH) / 2), 2, sepH)
+
+  let y = top + Math.round((colH - textH) / 2)
+
+  ctx.font = `700 ${titleSize}px ${SERIF}`
+  ctx.fillStyle = NAVY
+  ctx.textAlign = 'center'
+  titleLines.forEach((l, i) => ctx.fillText(l, textCx, y + i * titleLine))
+  y += titleLines.length * titleLine
+
+  if (d.scripture) {
+    y += 34
+    ctx.font = `600 ${scripSize}px ${SERIF}`
+    ctx.fillStyle = GOLD_TEXT
+    spacedCentered(ctx, d.scripture, textCx, y, 5)
+    y += scripSize
+  }
+
+  if (d.kidsBadge) {
+    y += 34
+    ctx.strokeStyle = GOLD_TEXT
+    ctx.lineWidth = 2
+    roundRectPath(ctx, textCx - kidsW / 2, y, kidsW, kidsH, kidsH / 2)
+    ctx.stroke()
+    ctx.font = `600 ${kidsSize}px ${SANS}`
+    ctx.fillStyle = GOLD_TEXT
+    ctx.textAlign = 'center'
+    ctx.fillText(d.kidsBadge, textCx, y + kidsPadY)
+  }
 }
 
 // ─── public API ───────────────────────────────────────────────────────────────
@@ -234,10 +374,10 @@ export async function createShareImage(
 ): Promise<Blob> {
   const { w, h } = SHARE_DIMS[format]
 
-  // Pre-load Playfair Display if available
+  // Pre-load Inter if available
   await Promise.allSettled([
-    document.fonts.load(`800 100px "Playfair Display"`),
-    document.fonts.load(`italic 700 56px "Playfair Display"`),
+    document.fonts.load(`700 100px Inter`),
+    document.fonts.load(`600 56px Inter`),
   ])
 
   const canvas = document.createElement('canvas')
@@ -245,34 +385,21 @@ export async function createShareImage(
   canvas.height = h
   const ctx = canvas.getContext('2d')!
 
-  // Background
-  ctx.fillStyle = NAVY
+  ctx.fillStyle = PAPER
   ctx.fillRect(0, 0, w, h)
-
-  // Accent bar
   accentBar(ctx, w)
 
   // y = topo do texto em todos os draws (evita sobreposição com baseline default)
   ctx.textBaseline = 'top'
 
   if (format === 'og') {
-    await drawOg(ctx, w, h, data)
+    await drawOg(ctx, data)
   } else if (format === 'story') {
-    await drawInstagram(ctx, w, h, data,
-      { logo: 570, title: 108, principle: 56, scripture: 28, site: 26 },
-      { x: 110, top: 130, bot: 180, afterLogo: 150, afterLabel: 60, bottomReserve: 220 },
-    )
+    await drawCentered(ctx, format, data, { logo: 600, title: 44, principle: 88 })
   } else if (format === 'feed') {
-    await drawInstagram(ctx, w, h, data,
-      { logo: 480, title: 86, principle: 46, scripture: 26, site: 22 },
-      { x: 90, top: 100, bot: 100, afterLogo: 90 },
-    )
+    await drawCentered(ctx, format, data, { logo: 500, title: 36, principle: 68 })
   } else {
-    // facebook
-    await drawInstagram(ctx, w, h, data,
-      { logo: 480, title: 84, principle: 44, scripture: 26, site: 22 },
-      { x: 90, top: 90, bot: 90, afterLogo: 72 },
-    )
+    await drawCentered(ctx, format, data, { logo: 440, title: 38, principle: 54 })
   }
 
   return new Promise((resolve, reject) =>
