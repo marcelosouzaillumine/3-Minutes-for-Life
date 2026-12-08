@@ -605,6 +605,10 @@
   },
   "familyNav": "Gruppo",
   "plansx": {
+    "organize": "Organizza percorsi",
+    "organizeDone": "Fatto",
+    "moveUp": "Sposta su",
+    "moveDown": "Sposta giù",
     "back": "Percorsi",
     "progress": "{{done}} di {{total}} giorni",
     "stop": "Interrompi questo percorso",
