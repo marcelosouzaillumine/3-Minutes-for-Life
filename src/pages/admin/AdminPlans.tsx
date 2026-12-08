@@ -25,6 +25,18 @@ export function PlansStudio({ rows }: { rows: Row[] }) {
   const [pickingCover, setPickingCover] = useState(false);
   const [kidsReady, setKidsReady] = useState<Record<string, number>>({});
 
+  // Sobe ou desce um plano entre os que estão na lista (respeitando o filtro de categoria) e grava a ordem de todos.
+  const moveTemplate = async (id: string, dir: -1 | 1) => {
+    const shown = templates.filter((t) => filter === 'all' || t.categoryId === filter);
+    const i = shown.findIndex((t) => t.id === id), j = i + dir;
+    if (i < 0 || j < 0 || j >= shown.length) return;
+    const a = templates.findIndex((t) => t.id === shown[i].id), b = templates.findIndex((t) => t.id === shown[j].id);
+    const next = [...templates];
+    [next[a], next[b]] = [next[b], next[a]];
+    setTemplates(next);
+    if (!(await FamilyAdmin.reorderTemplates(next.map((t) => t.id)))) { setMsg('Não foi possível salvar a nova ordem.'); refresh(); } else setMsg('');
+  };
+
   const refresh = () => { FamilyAdmin.templates().then(setTemplates); FamilyAdmin.categories().then(setCats); };
   useEffect(() => {
     refresh();
@@ -153,6 +165,7 @@ export function PlansStudio({ rows }: { rows: Row[] }) {
             )}
           </div>
         )}
+        {msg && !managing && <p className="fam-error" role="status">{msg}</p>}
         {visible.length === 0 ? (
           <div className="studio__empty">
             <h4>Comece o seu primeiro plano</h4>
@@ -161,13 +174,17 @@ export function PlansStudio({ rows }: { rows: Row[] }) {
           </div>
         ) : (
           <ul className="studio__list">
-            {visible.map((t) => (
-              <li key={t.id}>
+            {visible.map((t, idx) => (
+              <li key={t.id} className="studio__row">
                 <button type="button" onClick={() => startEdit(t)}>
                   {t.coverUrl ? <img className="studio__mini" src={t.coverUrl} alt="" /> : <span className="studio__mini studio__mini--none">sem capa</span>}
                   <span style={{ flex: 1 }}>{t.title}<small>{t.partnerKeyId ? `Exclusivo: ${partners.find((p) => p.id === t.partnerKeyId)?.name ?? 'parceiro'}` : catOf(t.categoryId)?.name ?? 'Sem categoria'} · {t.days} dias · “{t.themeWord}”</small></span>
                   <em className={`studio__badge studio__badge--${t.status === 'published' ? 'done' : 'draft'}`}>{t.status === 'published' ? 'Publicado' : 'Rascunho'}</em>
                 </button>
+                <div className="studio__move">
+                  <button type="button" aria-label="Subir plano" disabled={idx === 0} onClick={() => moveTemplate(t.id, -1)}>↑</button>
+                  <button type="button" aria-label="Descer plano" disabled={idx === visible.length - 1} onClick={() => moveTemplate(t.id, 1)}>↓</button>
+                </div>
               </li>
             ))}
           </ul>

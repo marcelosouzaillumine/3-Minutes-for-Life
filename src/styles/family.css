@@ -447,3 +447,10 @@
 .fam-why ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.15rem; }
 .fam-why li::before { content: '✓'; margin-right: 0.5rem; color: var(--accent-strong); font-weight: 700; }
 .fam-why small { display: block; margin-top: 0.4rem; color: var(--text-muted); font-size: 0.78rem; }
+
+/* Admin: reordenar planos */
+.studio__row { display: flex; gap: 0.4rem; align-items: stretch; }
+.studio__row > button { flex: 1; min-width: 0; }
+.studio__move { display: flex; flex-direction: column; gap: 0.2rem; flex: none; }
+.studio__move button { flex: 1; min-width: 2.25rem; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface); color: var(--text-strong); cursor: pointer; font-size: 0.9rem; }
+.studio__move button:disabled { opacity: 0.35; cursor: default; }

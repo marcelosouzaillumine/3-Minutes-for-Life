@@ -314,6 +314,10 @@ export const FamilyAdmin = {
     const res = await illumineFetch('/families/partners');
     return res.ok ? (await res.json()).partners ?? [] : [];
   },
+  /** Grava a ordem dos planos (a ordem da lista de ids vira a posição no admin e em Explorar). */
+  async reorderTemplates(ids: string[]): Promise<boolean> {
+    return (await illumineFetch('/families/templates/order', { method: 'PUT', body: JSON.stringify({ ids }) })).ok;
+  },
   async deleteTemplate(id: string): Promise<boolean> {
     return (await illumineFetch(`/families/templates/${encodeURIComponent(id)}`, { method: 'DELETE' })).ok;
   },
