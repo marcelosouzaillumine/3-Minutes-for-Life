@@ -25,14 +25,22 @@ export function PlansStudio({ rows }: { rows: Row[] }) {
   const [pickingCover, setPickingCover] = useState(false);
   const [kidsReady, setKidsReady] = useState<Record<string, number>>({});
 
-  // Sobe ou desce um plano entre os que estão na lista (respeitando o filtro de categoria) e grava a ordem de todos.
-  const moveTemplate = async (id: string, dir: -1 | 1) => {
+  // Arrastar e soltar: o plano solto ocupa o lugar do plano alvo (respeitando o filtro de categoria) e a ordem de todos é gravada.
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const dropOn = async (targetId: string) => {
+    const from = dragId;
+    setDragId(null); setOverId(null);
+    if (!from || from === targetId) return;
     const shown = templates.filter((t) => filter === 'all' || t.categoryId === filter);
-    const i = shown.findIndex((t) => t.id === id), j = i + dir;
-    if (i < 0 || j < 0 || j >= shown.length) return;
-    const a = templates.findIndex((t) => t.id === shown[i].id), b = templates.findIndex((t) => t.id === shown[j].id);
+    const moved = shown.find((t) => t.id === from);
+    if (!moved || !shown.some((t) => t.id === targetId)) return;
+    const reordered = shown.filter((t) => t.id !== from);
+    reordered.splice(reordered.findIndex((t) => t.id === targetId) + (shown.findIndex((t) => t.id === from) < shown.findIndex((t) => t.id === targetId) ? 1 : 0), 0, moved);
+    // Os planos do filtro ocupam as mesmas vagas de antes, na nova ordem; os demais não saem do lugar.
+    const slots = templates.map((t, i) => (shown.some((x) => x.id === t.id) ? i : -1)).filter((i) => i >= 0);
     const next = [...templates];
-    [next[a], next[b]] = [next[b], next[a]];
+    slots.forEach((slot, k) => { next[slot] = reordered[k]; });
     setTemplates(next);
     if (!(await FamilyAdmin.reorderTemplates(next.map((t) => t.id)))) { setMsg('Não foi possível salvar a nova ordem.'); refresh(); } else setMsg('');
   };
@@ -174,17 +182,22 @@ export function PlansStudio({ rows }: { rows: Row[] }) {
           </div>
         ) : (
           <ul className="studio__list">
-            {visible.map((t, idx) => (
-              <li key={t.id} className="studio__row">
+            {visible.map((t) => (
+              <li
+                key={t.id}
+                className={`studio__row${dragId === t.id ? ' is-dragging' : ''}${overId === t.id && dragId !== t.id ? (visible.findIndex((x) => x.id === dragId) < visible.findIndex((x) => x.id === t.id) ? ' is-over is-over--below' : ' is-over') : ''}`}
+                draggable
+                onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.id); }}
+                onDragOver={(e) => { if (dragId) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (overId !== t.id) setOverId(t.id); } }}
+                onDrop={(e) => { e.preventDefault(); dropOn(t.id); }}
+                onDragEnd={() => { setDragId(null); setOverId(null); }}
+              >
+                <span className="studio__grip" aria-hidden="true" title="Arraste para mudar a posição">⋮⋮</span>
                 <button type="button" onClick={() => startEdit(t)}>
                   {t.coverUrl ? <img className="studio__mini" src={t.coverUrl} alt="" /> : <span className="studio__mini studio__mini--none">sem capa</span>}
                   <span style={{ flex: 1 }}>{t.title}<small>{t.partnerKeyId ? `Exclusivo: ${partners.find((p) => p.id === t.partnerKeyId)?.name ?? 'parceiro'}` : catOf(t.categoryId)?.name ?? 'Sem categoria'} · {t.days} dias · “{t.themeWord}”</small></span>
                   <em className={`studio__badge studio__badge--${t.status === 'published' ? 'done' : 'draft'}`}>{t.status === 'published' ? 'Publicado' : 'Rascunho'}</em>
                 </button>
-                <div className="studio__move">
-                  <button type="button" aria-label="Subir plano" disabled={idx === 0} onClick={() => moveTemplate(t.id, -1)}>↑</button>
-                  <button type="button" aria-label="Descer plano" disabled={idx === visible.length - 1} onClick={() => moveTemplate(t.id, 1)}>↓</button>
-                </div>
               </li>
             ))}
           </ul>
