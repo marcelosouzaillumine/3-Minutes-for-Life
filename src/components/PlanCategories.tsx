@@ -5,11 +5,6 @@ import { illumineAuth } from '../lib/illumine';
 import { PlansService, type PlanCategoryGroup, type PlanDetail } from '../services/PlansService';
 import '../styles/family.css';
 
-const ORDER_KEY = 'plans.order.v1';
-const loadOrder = (): string[] => {
-  try { const v = JSON.parse(localStorage.getItem(ORDER_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
-};
-
 interface Props {
   onOpen: (devotionalId: string) => void;
 }
@@ -23,23 +18,6 @@ export function PlanCategories({ onOpen }: Props) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PlanDetail | null>(null);
   const [busy, setBusy] = useState(false);
-  const [order, setOrder] = useState<string[]>(loadOrder);
-  const [organizing, setOrganizing] = useState(false);
-
-  // Ordem escolhida pela pessoa (salva no aparelho); planos sem posição guardada mantêm a ordem original, ao final.
-  const sortPlans = <T extends { id: string }>(plans: T[]): T[] => {
-    const rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
-    return [...plans].sort((a, b) => rank(a.id) - rank(b.id));
-  };
-  const move = (plans: { id: string }[], id: string, dir: -1 | 1) => {
-    const ids = plans.map((p) => p.id);
-    const i = ids.indexOf(id), j = i + dir;
-    if (i < 0 || j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    const next = [...ids, ...order.filter((o) => !ids.includes(o))];
-    setOrder(next);
-    try { localStorage.setItem(ORDER_KEY, JSON.stringify(next)); } catch { /* sem armazenamento */ }
-  };
 
   useEffect(() => {
     if (!illumineAuth.isAuthenticated()) { setGroups([]); return; }
@@ -109,39 +87,26 @@ export function PlanCategories({ onOpen }: Props) {
           ))}
         </div>
       )}
-      <div className="plans__toolbar">
-        <button type="button" className="fam-link" aria-pressed={organizing} onClick={() => setOrganizing((v) => !v)}>
-          {organizing ? tt('organizeDone', 'Concluir') : tt('organize', 'Organizar planos')}
-        </button>
-      </div>
-      {shown.map((g) => { const plans = sortPlans(g.plans); return (
+      {shown.map((g) => (
         <div key={g.id} className="plans__group">
           <p className="fam-eyebrow">{g.name}</p>
           {g.description && <p className="fam-note">{g.description}</p>}
           <div className="plans__list">
-            {plans.map((p, idx) => (
-              <div key={p.id} className="plans__item">
-                <button type="button" className="plans__card" onClick={() => setOpenId(p.id)}>
-                  {p.coverUrl && <img className="plans__cover" src={p.coverUrl} alt="" loading="lazy" />}
-                  <strong>{p.title}</strong>
-                  <span>{p.description}</span>
-                  <em>
-                    {p.completed ? tt('done', 'Concluído')
-                      : p.started ? tt('progress', '{{done}} de {{total}} dias', { done: p.daysRead, total: p.days })
-                      : tt('days', '{{count}} dias', { count: p.days })}
-                  </em>
-                </button>
-                {organizing && (
-                  <div className="plans__move">
-                    <button type="button" disabled={idx === 0} aria-label={tt('moveUp', 'Mover para cima')} onClick={() => move(plans, p.id, -1)}>▲</button>
-                    <button type="button" disabled={idx === plans.length - 1} aria-label={tt('moveDown', 'Mover para baixo')} onClick={() => move(plans, p.id, 1)}>▼</button>
-                  </div>
-                )}
-              </div>
+            {g.plans.map((p) => (
+              <button key={p.id} type="button" className="plans__card" onClick={() => setOpenId(p.id)}>
+                {p.coverUrl && <img className="plans__cover" src={p.coverUrl} alt="" loading="lazy" />}
+                <strong>{p.title}</strong>
+                <span>{p.description}</span>
+                <em>
+                  {p.completed ? tt('done', 'Concluído')
+                    : p.started ? tt('progress', '{{done}} de {{total}} dias', { done: p.daysRead, total: p.days })
+                    : tt('days', '{{count}} dias', { count: p.days })}
+                </em>
+              </button>
             ))}
           </div>
         </div>
-      ); })}
+      ))}
     </section>
   );
 }

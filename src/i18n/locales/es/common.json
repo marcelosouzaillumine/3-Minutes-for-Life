@@ -605,10 +605,6 @@
   },
   "familyNav": "Grupo",
   "plansx": {
-    "organize": "Organizar planes",
-    "organizeDone": "Listo",
-    "moveUp": "Subir",
-    "moveDown": "Bajar",
     "back": "Planes",
     "progress": "{{done}} de {{total}} días",
     "stop": "Dejar este plan",

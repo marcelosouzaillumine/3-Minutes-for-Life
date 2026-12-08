@@ -599,10 +599,6 @@
   },
   "familyNav": "Group",
   "plansx": {
-    "organize": "Arrange plans",
-    "organizeDone": "Done",
-    "moveUp": "Move up",
-    "moveDown": "Move down",
     "back": "Plans",
     "progress": "{{done}} of {{total}} days",
     "stop": "Stop this plan",

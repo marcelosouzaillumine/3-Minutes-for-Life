@@ -447,10 +447,3 @@
 .fam-why ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.15rem; }
 .fam-why li::before { content: '✓'; margin-right: 0.5rem; color: var(--accent-strong); font-weight: 700; }
 .fam-why small { display: block; margin-top: 0.4rem; color: var(--text-muted); font-size: 0.78rem; }
-
-/* Planos: reordenar */
-.plans__toolbar { display: flex; justify-content: flex-end; margin-top: 0.75rem; }
-.plans__item { position: relative; }
-.plans__move { position: absolute; top: 0.5rem; right: 0.5rem; display: flex; gap: 0.25rem; z-index: 1; }
-.plans__move button { width: 2.25rem; height: 2.25rem; border-radius: 50%; border: 1px solid var(--border-subtle); background: var(--surface); color: var(--text-strong); cursor: pointer; font-size: 0.8rem; }
-.plans__move button:disabled { opacity: 0.35; cursor: default; }
