@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.env
+.env.*
+android
+ios
+secrets
+credentials
+service-role-keys
