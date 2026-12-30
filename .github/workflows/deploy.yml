@@ -1,9 +1,8 @@
 name: Deploy to Vercel
 
+# The site is published by Railway (.railway/railway.ts) on every merge to main. This Vercel publication is kept only
+# for manual use: the Vercel account was blocked and it would fail on every push.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 jobs:
